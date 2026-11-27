@@ -1,245 +1,134 @@
 # Distribution to winget and Scoop
 
-This document covers how to submit SignalBox to the **Windows Package Manager (winget)** and **Scoop** package managers.
+[Back to releasing](releasing.md)
 
-## Overview
+Stable releases generate manifests from the published Windows x64 ZIP and verify
+its SHA-256 against `SHA256SUMS.txt`. The release workflow retains the
+`winget-manifest` and `scoop-manifest` artifacts for 90 days.
 
-After publishing a stable release on GitHub, the release workflow automatically generates manifests for both package managers:
+The same jobs can **create forks, commit manifests, and open pull requests** to:
 
-- **winget**: Microsoft's official Windows Package Manager (built into Windows 11, available on Windows 10)
-- **Scoop**: A lightweight command-line package manager for Windows, popular with developers
+- [microsoft/winget-pkgs](https://github.com/microsoft/winget-pkgs)
+- [ScoopInstaller/Main](https://github.com/ScoopInstaller/Main)
 
-Both require manual PR submission to their repositories. Manifests are generated and uploaded as artifacts in the release workflow.
+Submission is not acceptance: community checks and maintainer review still apply.
+Scoop Main has [inclusion criteria](https://github.com/ScoopInstaller/Scoop/wiki/Criteria-for-including-apps-in-the-main-bucket);
+automation does not bypass them. If the package is rejected, disable Scoop
+submission and consider a custom bucket instead. No custom bucket is created by
+this workflow.
 
-## Windows Package Manager (winget)
+## One-time setup
 
-### Why winget?
+Under **Settings > Secrets and variables > Actions** in the SignalBox repository:
 
-- Built into Windows 11; available on Windows 10
-- Official Microsoft package manager
-- Simple install: `winget install signalbox`
+1. Add the repository secret **`PACKAGE_MANAGER_TOKEN`**: a classic GitHub personal
+   access token with the **`public_repo`** scope. Use a personal account permitted
+   to fork both upstream repositories. The token must be able to create public
+   forks, write commits/branches in those forks, and open upstream PRs.
+2. Add the repository variable **`WINGET_SUBMIT_PR`** with value **`true`**.
+3. Add the repository variable **`SCOOP_SUBMIT_PR`** with value **`true`**.
 
-### Workflow
+Use an expiration date and rotate the secret when needed. Never put a token in
+source files or pass it as a command-line argument. The built-in `GITHUB_TOKEN`
+is scoped to SignalBox and cannot perform these cross-repository operations.
+The documented setup uses a classic PAT because fine-grained tokens have
+limitations for contributions to public repositories the token owner does not
+own. Organization policies may restrict classic tokens or forking.
 
-The release workflow generates three YAML manifest files in the `winget-manifest` artifact:
+Forks are created under the **token owner's account**, using the names
+`winget-pkgs` and `Main`. Existing forks are reused; a repository with the same
+name that is not a direct fork causes an explicit error. Renamed forks are not
+automatically discovered.
 
-1. `kaladinstorm84.SignalBox.installer.yaml` — Installer details (URL, hash, type)
-2. `kaladinstorm84.SignalBox.locale.en-US.yaml` — Localization, description, metadata
-3. `kaladinstorm84.SignalBox.yaml` — Version manifest
+The switches are independent. Leave either variable unset or set it to `false`
+to keep that channel in generation-only mode. The job summary explicitly reports
+disabled submission. If submission is enabled but the token is absent, expired,
+or insufficiently privileged, the job fails rather than pretending it submitted.
 
-### Submission Steps
+## What happens on a stable release
 
-1. Download the `winget-manifest` artifact from the GitHub release workflow run
-2. Fork https://github.com/microsoft/winget-pkgs
-3. Create a new branch from `master`:
-   ```bash
-   git checkout -b signalbox/v1.2.3
-   ```
-4. Create the directory structure:
-   ```bash
-   mkdir -p manifests/k/kaladinstorm84/SignalBox/1.2.3
-   ```
-5. Copy the generated manifest files into this directory:
-   ```bash
-   cp <downloaded-manifests>/* manifests/k/kaladinstorm84/SignalBox/1.2.3/
-   ```
-6. Validate your manifest locally (if winget CLI is installed):
-   ```bash
-   winget validate manifests/k/kaladinstorm84/SignalBox/1.2.3/kaladinstorm84.SignalBox.yaml
-   ```
-7. Create a PR with title `New package: SignalBox v1.2.3` or `Update package: SignalBox to v1.2.3`
+After GitHub publication succeeds, each manifest job:
 
-### Validation and Approval
+1. Downloads and verifies the published Windows ZIP.
+2. Generates manifests and uploads the artifact.
+3. If enabled, runs [Submit-ManifestPullRequest.ps1](../packaging/Submit-ManifestPullRequest.ps1).
+4. Creates or reuses the token owner's fork.
+5. Creates a `signalbox-vMAJOR.MINOR.PATCH` branch based on the **current upstream
+   default branch**, committing only the generated manifests.
+6. Opens a PR and writes its URL to the job summary.
 
-The winget team's automated checks will:
-- Validate YAML syntax and schema compliance
-- Verify the installer URL is accessible
-- Confirm the SHA256 hash matches the downloaded file
-- Run basic install/uninstall tests
+The submission uses GitHub's Git data API via `gh`, avoiding a checkout of the
+large winget repository. It does not modify either repository's default branch,
+force-push branches, merge PRs, or publish a package directly.
 
-Manual review may also occur to ensure the application meets quality standards. Expect 1-2 weeks for approval and publication.
+Paths submitted upstream:
 
-### winget Install Command
+- winget: `manifests/k/kaladinstorm84/SignalBox/MAJOR.MINOR.PATCH/` (three YAML files)
+- Scoop: `bucket/signalbox.json` (one JSON file, Windows 64-bit)
 
-Once approved, users can install with:
+Prerelease tags skip both jobs. GitHub release creation and Chocolatey submission
+remain unchanged. A submission failure does not undo an already published release,
+and manifests are still available as artifacts.
 
-```bash
-winget install kaladinstorm84.SignalBox
-# or with explicit version
-winget install kaladinstorm84.SignalBox --version 1.2.3
+## Retries and maintainer feedback
+
+Re-run **only the failed manifest job**, not the whole release workflow:
+
+- An existing open or merged PR for the same account and release branch is
+  reported without changing it. This preserves any maintainer edits.
+- If a previous run created a branch but failed before opening the PR, a retry
+  reuses it only if its manifests match and it contains no unrelated changes.
+- A closed, unmerged PR causes a failure. Review feedback and reopen it manually
+  if appropriate; the job does not create replacement PRs to bypass rejection.
+- A changed branch is not overwritten. Inspect it manually before retrying.
+- Transient GitHub errors, including a newly created fork not yet being ready,
+  are reported as failures and can be retried safely.
+
+If a maintainer requests manifest changes, edit the PR branch directly. Re-running
+the job deliberately does not replace an existing PR's contents. Never replace a
+published release archive: its checksum is already referenced by package managers.
+
+## Manual generation and submission
+
+Run from the SignalBox repository root using PowerShell 5.1 or later:
+
+```powershell
+.\packaging\winget\New-WingetManifest.ps1 -Tag v1.2.3 -OutputDirectory dist\winget
+.\packaging\scoop\New-ScoopManifest.ps1 -Tag v1.2.3 -OutputDirectory dist\scoop
+winget validate --manifest .\dist\winget\kaladinstorm84.SignalBox\1.2.3
 ```
 
-## Scoop
+With `gh` installed and `GH_TOKEN` supplied securely in the environment, these
+commands perform the same fork/commit/PR operations as CI:
 
-### Why Scoop?
-
-- Popular with developers and power users
-- Simple JSON manifest format
-- Automatic updates and version tracking
-- Lightweight and Unix-like philosophy (even on Windows)
-
-### Requirements for Main Bucket
-
-Scoop's main bucket requires:
-- 500+ GitHub stars
-- 150+ GitHub forks
-- Latest stable version
-- Full version (not trial)
-- Fairly standard install
-- Non-GUI tool (SignalBox qualifies as CLI with embedded web UI)
-
-If you don't meet these requirements yet, you can still:
-- Create a custom Scoop bucket under your repository
-- Push to community bucket once criteria are met
-
-### Workflow
-
-The release workflow generates a JSON manifest in the `scoop-manifest` artifact:
-
-```json
-{
-  "version": "1.2.3",
-  "description": "YAML-based AI agent workflow engine...",
-  "url": "https://github.com/kaladinstorm84/SignalBox/releases/download/v1.2.3/...",
-  "hash": "sha256:...",
-  "bin": "signalbox.exe",
-  "checkver": { ... },
-  "autoupdate": { ... }
-}
+```powershell
+.\packaging\Submit-ManifestPullRequest.ps1 -PackageManager winget -Tag v1.2.3 -ManifestDirectory dist\winget
+.\packaging\Submit-ManifestPullRequest.ps1 -PackageManager scoop -Tag v1.2.3 -ManifestDirectory dist\scoop
 ```
 
-The manifest includes auto-update configuration so Scoop can automatically create new manifests when new releases are published.
+Alternatively, download the artifacts and submit the files at the upstream paths
+listed above yourself. The winget artifact contains the version directory and its
+three files; the Scoop artifact contains `signalbox.json`.
 
-### Submission Steps (Main Bucket)
+For Scoop installation testing on a disposable Windows environment:
 
-1. Download the `scoop-manifest` artifact (file: `signalbox.json`)
-2. Fork https://github.com/ScoopInstaller/Main-Bucket
-3. Create a new branch:
-   ```bash
-   git checkout -b signalbox
-   ```
-4. Copy the manifest to the bucket directory:
-   ```bash
-   cp signalbox.json bucket/signalbox.json
-   ```
-5. Test locally (requires Scoop to be installed):
-   ```bash
-   scoop install ./bucket/signalbox.json
-   scoop uninstall signalbox
-   ```
-6. Create a PR with title `Add signalbox` or `Update signalbox to v1.2.3`
-
-### Custom Bucket (Alternative)
-
-If your repository doesn't meet main bucket criteria, create a custom bucket:
-
-1. Create a new repository: `https://github.com/kaladinstorm84/scoop-signalbox`
-2. Add the manifest at `bucket/signalbox.json`
-3. Users install with:
-   ```bash
-   scoop bucket add signalbox https://github.com/kaladinstorm84/scoop-signalbox
-   scoop install signalbox
-   ```
-
-### Validation and Approval
-
-The Scoop team's automated checks will:
-- Validate JSON schema
-- Verify the installer URL is accessible
-- Confirm the SHA256 hash matches
-- Run basic install/uninstall tests
-
-Approval is typically faster than winget (3-5 days). Expect human review for first-time submissions.
-
-### Scoop Install Command
-
-Once approved, users can install with:
-
-```bash
-# Install from main bucket
-scoop install signalbox
-
-# or with explicit version
-scoop install signalbox@1.2.3
-
-# Check for updates
-scoop update signalbox
-```
-
-## Local Testing Before Submission
-
-Before submitting to either package manager, test locally:
-
-### winget (Windows 11 or winget installed on Windows 10)
-
-```bash
-# Validate manifest syntax
-winget validate <manifest-directory>
-
-# Install from local path (requires URL to be accessible)
-winget install --manifest <manifest-yaml-path>
-```
-
-### Scoop
-
-```bash
-# Validate JSON
-scoop checkver .\signalbox.json
-
-# Install from local path
-scoop install .\signalbox.json
-
-# Verify executable runs
+```powershell
+scoop install .\dist\scoop\signalbox.json
 signalbox version
-
-# Uninstall
 scoop uninstall signalbox
 ```
 
-## Troubleshooting
+The Scoop manifest includes `checkver` and `autoupdate` settings for **bucket
+maintainer tooling**; those settings do not themselves submit updates to GitHub.
+You can test version discovery using Scoop's `bin\checkver.ps1` script.
 
-### winget submission fails validation
+## Installation after acceptance
 
-- Ensure the Windows x64 ZIP archive is accessible at the URL specified in the manifest
-- Verify the SHA256 hash matches the published `SHA256SUMS.txt`
-- Check that the YAML syntax is valid (use an online YAML validator)
-- Ensure the description and tags are appropriate
+Once the relevant PR is merged and the package is available in the public source:
 
-### Scoop submission fails
+```powershell
+winget install --id kaladinstorm84.SignalBox --exact
+scoop install signalbox
+```
 
-- Verify the JSON is valid using an online JSON validator
-- Ensure the URL to the Windows x64 ZIP is correct and accessible
-- Check that SHA256 hash extraction regex correctly finds the hash in `SHA256SUMS.txt`
-- Confirm auto-update `regex` and `url` patterns are correct for future releases
-
-### Auto-update not working in Scoop
-
-The auto-update section uses regex to extract the version from GitHub tags and to find the hash. If you change release naming or checksum file format in the future, the regex patterns may need updating.
-
-Current patterns expect:
-- Tags in format: `v1.2.3` (with leading `v`)
-- Checksums file: `SHA256SUMS.txt` with format `<hash>  <filename>`
-
-## Release Checklist
-
-Before tagging a release, ensure:
-
-- [ ] All changes committed and pushed
-- [ ] Tests pass locally and in CI
-- [ ] Version number updated in code (if applicable)
-- [ ] Tag with format `v1.2.3` (vMAJOR.MINOR.PATCH)
-- [ ] Push tag: `git push origin v1.2.3`
-
-After release workflow completes:
-
-- [ ] Download `winget-manifest` artifact
-- [ ] Download `scoop-manifest` artifact
-- [ ] Submit to winget-pkgs if criteria met (or custom bucket if not)
-- [ ] Submit to Scoop main bucket if criteria met (or custom bucket if not)
-- [ ] Link PRs in the GitHub release notes for visibility
-
-## See Also
-
-- [Windows Package Manager Docs](https://learn.microsoft.com/en-us/windows/package-manager/)
-- [Scoop Documentation](https://scoop.sh)
-- [Scoop Bucket Criteria](https://github.com/ScoopInstaller/scoop/wiki/Criteria-for-including-apps-in-the-main-bucket)
+Approval and indexing times vary; no availability date is guaranteed.

@@ -54,6 +54,7 @@ New-Item -ItemType Directory -Path $work | Out-Null
 try {
     # Download and verify checksums
     $archiveWindows = "signalbox-$Tag-windows-amd64.zip"
+    $archivePath = Save-ReleaseFile $archiveWindows $work
     $sumsPath = Save-ReleaseFile 'SHA256SUMS.txt' $work
 
     $hashes = @{}
@@ -67,21 +68,23 @@ try {
         throw "SHA256SUMS.txt has no entry for $archiveWindows"
     }
     $sha256Windows = $hashes[$archiveWindows]
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $archivePath).Hash.ToLowerInvariant()
+    if ($actual -ne $sha256Windows) {
+        throw "Checksum mismatch for ${archiveWindows}: downloaded $actual but SHA256SUMS.txt lists $sha256Windows"
+    }
     Write-Host "Verified Windows archive checksum: $sha256Windows"
 
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
     
-    # Create installer manifest (ProductCode will need to be updated after first release)
     $installerManifest = @"
-# yaml-language-server: `$schema=https://raw.githubusercontent.com/microsoft/winget-cli/master/schemas/json/manifests/v1.6.0/manifest.installer.1.6.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.installer.1.6.0.schema.json
 PackageIdentifier: kaladinstorm84.SignalBox
 PackageVersion: $version
 Platform:
   - Windows.Desktop
 MinimumOSVersion: "10.0.0.0"
-Scope: Machine
 InstallModes:
-  - Silent
+  - silent
 Installers:
   - Architecture: x64
     InstallerType: zip
@@ -89,27 +92,26 @@ Installers:
     InstallerSha256: $sha256Windows
     NestedInstallerType: portable
     NestedInstallerFiles:
-      - SourcePath: signalbox.exe
-        DestinationPath: signalbox.exe
+      - RelativeFilePath: signalbox.exe
+        PortableCommandAlias: signalbox
 ManifestType: installer
 ManifestVersion: 1.6.0
 "@
 
     # Create locale manifest
     $localeManifest = @"
-# yaml-language-server: `$schema=https://raw.githubusercontent.com/microsoft/winget-cli/master/schemas/json/manifests/v1.6.0/manifest.locale.1.6.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 PackageIdentifier: kaladinstorm84.SignalBox
 PackageVersion: $version
 PackageLocale: en-US
 Publisher: kaladinstorm84
-PublisherUrl: https://github.com/kaladinstorm84/SignalBox
-PrivacyUrl: https://github.com/kaladinstorm84/SignalBox/blob/main/README.md
+PublisherUrl: https://github.com/$Repository
 PackageName: SignalBox
-PackageUrl: https://github.com/kaladinstorm84/SignalBox
+PackageUrl: https://github.com/$Repository
 License: MIT
-LicenseUrl: https://github.com/kaladinstorm84/SignalBox/blob/main/LICENSE
+LicenseUrl: https://github.com/$Repository/blob/$Tag/LICENSE
 Copyright: Copyright (c) 2026 kaladinstorm84
-CopyrightUrl: https://github.com/kaladinstorm84/SignalBox/blob/main/LICENSE
+CopyrightUrl: https://github.com/$Repository/blob/$Tag/LICENSE
 ShortDescription: YAML-based AI agent workflow engine with human approval stages
 Description: SignalBox is a YAML-based AI agent workflow system with human approval stages. Describe a pipeline of agents in YAML, point each agent at a runtime (Codex, Claude, Copilot, or any OpenAI-compatible API), and SignalBox runs the chain, pausing at approval gates for review in the web UI or terminal.
 Tags:
@@ -122,14 +124,14 @@ Tags:
   - yaml
   - cli
   - foss
-ReleaseNotesUrl: https://github.com/kaladinstorm84/SignalBox/releases/tag/$Tag
-ManifestType: locale
+ReleaseNotesUrl: https://github.com/$Repository/releases/tag/$Tag
+ManifestType: defaultLocale
 ManifestVersion: 1.6.0
 "@
 
     # Create version manifest
     $versionManifest = @"
-# yaml-language-server: `$schema=https://raw.githubusercontent.com/microsoft/winget-cli/master/schemas/json/manifests/v1.6.0/manifest.version.1.6.0.schema.json
+# yaml-language-server: `$schema=https://aka.ms/winget-manifest.version.1.6.0.schema.json
 PackageIdentifier: kaladinstorm84.SignalBox
 PackageVersion: $version
 DefaultLocale: en-US
@@ -138,7 +140,7 @@ ManifestVersion: 1.6.0
 "@
 
     # Write manifests to output directory structured for winget-pkgs submission
-    $dir = Join-Path $OutputDirectory "kaladinstorm84.SignalBox" $version
+    $dir = Join-Path (Join-Path $OutputDirectory 'kaladinstorm84.SignalBox') $version
     New-Item -ItemType Directory -Path $dir -Force | Out-Null
 
     [IO.File]::WriteAllText((Join-Path $dir "kaladinstorm84.SignalBox.installer.yaml"), $installerManifest, $utf8)
@@ -148,6 +150,7 @@ ManifestVersion: 1.6.0
     Write-Host "Generated winget manifests in $dir"
     Write-Host "Next: Create PR at https://github.com/microsoft/winget-pkgs with this directory"
     Write-Host "Path for PR: manifests/k/kaladinstorm84/SignalBox/$version/"
+    Write-Host 'To submit automatically, use packaging\Submit-ManifestPullRequest.ps1 with GH_TOKEN set.'
 
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

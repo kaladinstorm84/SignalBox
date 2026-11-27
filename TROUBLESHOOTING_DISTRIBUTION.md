@@ -1,5 +1,11 @@
 # Troubleshooting Package Manager Distribution
 
+> The current workflow can automatically fork and open PRs. Start with
+> [Package managers](help/package-managers.md#retries-and-maintainer-feedback)
+> for token configuration and safe retries. The older manual-only guidance
+> below predates this automation; the Scoop target is `ScoopInstaller/Main`,
+> and community approval times are not guaranteed.
+
 ## Common Issues and Solutions
 
 ### GitHub Actions Workflow Issues

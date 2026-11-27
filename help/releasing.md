@@ -8,8 +8,8 @@ SignalBox releases are distributed across multiple package managers:
 
 - **GitHub Releases** — Direct binary downloads with SHA-256 checksums
 - **Chocolatey** — Windows package manager (automated submission)
-- **winget** — Windows Package Manager (manual PR submission)
-- **Scoop** — Lightweight Windows package manager (manual PR submission)
+- **winget** — Windows Package Manager (optional automated fork and PR submission)
+- **Scoop** — Lightweight Windows package manager (optional automated fork and PR submission)
 
 For detailed instructions on submitting to winget and Scoop, see [Package Managers](./package-managers.md).
 
@@ -72,9 +72,13 @@ Existing releases are not overwritten. If upload or publication fails after a
 draft is created, inspect that draft before retrying: finish publishing it
 manually, or delete the incomplete draft before rerunning the workflow.
 
-After publication, the workflow automatically generates manifests for winget and
-Scoop (available as build artifacts). See [Package Managers](./package-managers.md)
-for submission instructions.
+After publication, stable releases automatically generate manifests for winget and
+Scoop (available as build artifacts). To also create forks and open community PRs,
+configure the `PACKAGE_MANAGER_TOKEN` secret and set the repository variables
+`WINGET_SUBMIT_PR` and `SCOOP_SUBMIT_PR` to `true`. That separate token is needed
+for cross-repository writes; the release publishing job still uses `GITHUB_TOKEN`.
+See [Package Managers](./package-managers.md) for permissions, retries, and
+manual submission instructions. Community review is still required.
 
 ## Publishing to Chocolatey
 

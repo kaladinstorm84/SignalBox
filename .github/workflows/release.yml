@@ -300,9 +300,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "Submitted signalbox $version for moderation: https://community.chocolatey.org/packages/signalbox/$version" | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
 
-  # Generate winget and Scoop manifests for manual PR submission
+  # Keep artifacts available even when cross-repository submission is disabled or fails.
   winget-manifest:
-    name: Generate winget manifest
+    name: Generate and submit winget manifest
     needs: publish
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: windows-latest
@@ -328,8 +328,20 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
+      - name: Submit winget pull request
+        if: ${{ vars.WINGET_SUBMIT_PR == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.PACKAGE_MANAGER_TOKEN }}
+        run: |
+          .\packaging\Submit-ManifestPullRequest.ps1 -PackageManager winget -Tag $env:GITHUB_REF_NAME -ManifestDirectory dist\winget -Repository $env:GITHUB_REPOSITORY
+
+      - name: Report manual submission mode
+        if: ${{ vars.WINGET_SUBMIT_PR != 'true' }}
+        run: |
+          "winget PR submission is disabled. Set WINGET_SUBMIT_PR=true and the PACKAGE_MANAGER_TOKEN secret to enable it. The winget-manifest artifact is available for manual submission." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
+
   scoop-manifest:
-    name: Generate Scoop manifest
+    name: Generate and submit Scoop manifest
     needs: publish
     if: ${{ !contains(github.ref_name, '-') }}
     runs-on: windows-latest
@@ -354,3 +366,15 @@ jobs:
           path: dist/scoop/signalbox.json
           if-no-files-found: error
           retention-days: 90
+
+      - name: Submit Scoop pull request
+        if: ${{ vars.SCOOP_SUBMIT_PR == 'true' }}
+        env:
+          GH_TOKEN: ${{ secrets.PACKAGE_MANAGER_TOKEN }}
+        run: |
+          .\packaging\Submit-ManifestPullRequest.ps1 -PackageManager scoop -Tag $env:GITHUB_REF_NAME -ManifestDirectory dist\scoop -Repository $env:GITHUB_REPOSITORY
+
+      - name: Report manual submission mode
+        if: ${{ vars.SCOOP_SUBMIT_PR != 'true' }}
+        run: |
+          "Scoop PR submission is disabled. Set SCOOP_SUBMIT_PR=true and the PACKAGE_MANAGER_TOKEN secret to enable it. The scoop-manifest artifact is available for manual submission." | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY

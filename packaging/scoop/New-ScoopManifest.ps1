@@ -8,7 +8,7 @@ Downloads the release archive and SHA256SUMS.txt to verify checksums and extract
 the hash for the Windows x64 binary.
 
 The manifest is compatible with the Scoop bucket format and can be submitted to
-https://github.com/ScoopInstaller/Main-Bucket
+https://github.com/ScoopInstaller/Main
 
 Scoop bucket requirements:
 - Reasonably well-known and widely used tool
@@ -35,13 +35,6 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-
-# Requires PowerShell 7+ or ConvertTo-Json with -AsHashtable in PS 5.1
-if ($PSVersionTable.PSVersion.Major -lt 7) {
-    if (-not (Get-Module -ListAvailable ConvertFromExportedValues -ErrorAction SilentlyContinue)) {
-        Write-Warning "PowerShell 7+ recommended for JSON generation, using PSObject workaround"
-    }
-}
 
 $version = $Tag.Substring(1)
 $baseUrl = "https://github.com/$Repository/releases/download/$Tag"
@@ -70,6 +63,7 @@ New-Item -ItemType Directory -Path $work | Out-Null
 try {
     # Download and verify checksums
     $archiveWindows = "signalbox-$Tag-windows-amd64.zip"
+    $archivePath = Save-ReleaseFile $archiveWindows $work
     $sumsPath = Save-ReleaseFile 'SHA256SUMS.txt' $work
 
     $hashes = @{}
@@ -83,30 +77,38 @@ try {
         throw "SHA256SUMS.txt has no entry for $archiveWindows"
     }
     $sha256Windows = $hashes[$archiveWindows]
+    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $archivePath).Hash.ToLowerInvariant()
+    if ($actual -ne $sha256Windows) {
+        throw "Checksum mismatch for ${archiveWindows}: downloaded $actual but SHA256SUMS.txt lists $sha256Windows"
+    }
     Write-Host "Verified Windows archive checksum: $sha256Windows"
 
     New-Item -ItemType Directory -Path $OutputDirectory -Force | Out-Null
     
     # Create Scoop manifest in JSON format
     # Scoop uses version-specific URLs for archives (not just latest)
-    $manifest = @{
+    $manifest = [ordered] @{
         version      = $version
         description  = "YAML-based AI agent workflow engine with human approval stages"
         homepage     = "https://github.com/$Repository"
         license      = "MIT"
-        url          = "$(Save-ReleaseFileUrl $archiveWindows)"
-        hash         = $sha256Windows
-        bin          = "signalbox.exe"
-        checkver     = @{
-            github = $Repository
-            regex  = "v([0-9.]+)"
+        architecture = [ordered] @{
+            '64bit' = [ordered] @{
+                url  = Save-ReleaseFileUrl $archiveWindows
+                hash = $sha256Windows
+            }
         }
-        autoupdate   = @{
-            url  = "https://github.com/$Repository/releases/download/v`$version/signalbox-v`$version-windows-amd64.zip"
-            hash = @{
+        bin          = "signalbox.exe"
+        checkver     = 'github'
+        autoupdate   = [ordered] @{
+            architecture = [ordered] @{
+                '64bit' = [ordered] @{
+                    url = "https://github.com/$Repository/releases/download/v`$version/signalbox-v`$version-windows-amd64.zip"
+                }
+            }
+            hash = [ordered] @{
                 url = "https://github.com/$Repository/releases/download/v`$version/SHA256SUMS.txt"
-                regex = "(?m)^([0-9a-fA-F]{64})\s+signalbox-v`$version-windows-amd64\.zip$"
-                mode = "extract"
+                regex = '(?m)^$sha256\s+\*?$basename\s*$'
             }
         }
     }
@@ -119,12 +121,13 @@ try {
     Write-Host ""
     Write-Host "Next steps:"
     Write-Host "1. Test locally: scoop install $manifestPath"
-    Write-Host "2. Create PR at https://github.com/ScoopInstaller/Main-Bucket"
+    Write-Host "2. Create PR at https://github.com/ScoopInstaller/Main"
     Write-Host "3. Add signalbox.json to bucket/signalbox.json in your PR"
     Write-Host ""
     Write-Host "Note: Scoop submission requires 500+ GitHub stars and 150+ forks for main bucket."
     Write-Host "If criteria aren't met, create a custom bucket:"
     Write-Host "  https://scoop.sh/#/buckets"
+    Write-Host 'To submit automatically, use packaging\Submit-ManifestPullRequest.ps1 with GH_TOKEN set.'
 
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue

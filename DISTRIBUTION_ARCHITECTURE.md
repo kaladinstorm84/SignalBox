@@ -1,5 +1,11 @@
 # SignalBox Distribution Architecture
 
+> Historical generation-only design below. The workflow now supports opt-in
+> automated forks and PRs. For the current architecture and setup, use
+> [Distribution implementation](DISTRIBUTION_IMPLEMENTATION.md) and
+> [Package managers](help/package-managers.md); older manual-only steps and
+> approval-time estimates below are superseded.
+
 ## Release Workflow Overview
 
 ```

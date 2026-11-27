@@ -1,5 +1,11 @@
 # Distribution Documentation Index
 
+> This index describes the original generation-only implementation. Use
+> [Quick start](QUICKSTART_DISTRIBUTION.md) and
+> [Package managers](help/package-managers.md) for current automatic fork/PR
+> setup and retries. Manual-only descriptions and approval estimates below are
+> historical.
+
 This index helps you navigate all the new distribution documentation and scripts added for winget and Scoop support.
 
 ## Quick Links

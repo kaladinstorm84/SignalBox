@@ -1,168 +1,70 @@
-# Package Manager Scripts Reference
+# Package manager scripts
 
-This directory contains PowerShell scripts that generate manifests for different package managers.
+Run these PowerShell 5.1+ scripts from the repository root for an already
+published stable `vMAJOR.MINOR.PATCH` tag:
 
-## Scripts
-
-### New-ChocolateyPackage.ps1
-
-Builds a Chocolatey package from a published GitHub release.
-
-**Usage:**
 ```powershell
 .\packaging\chocolatey\New-ChocolateyPackage.ps1 -Tag v1.2.3 -OutputDirectory dist\choco
-```
-
-**Parameters:**
-- `-Tag` (required): Release tag in format `vMAJOR.MINOR.PATCH`
-- `-OutputDirectory` (required): Directory where the `.nupkg` file is created
-- `-Repository` (optional): GitHub repository in format `owner/repo` (default: `kaladinstorm84/SignalBox`)
-
-**What it does:**
-1. Downloads the Windows x64 ZIP archive and `SHA256SUMS.txt` from the release
-2. Verifies the checksum matches the published entry
-3. Generates the `.nuspec` metadata file with version and checksums
-4. Runs `choco pack` to create the `.nupkg` package
-5. Tests the package install/uninstall on the runner
-
-**Prerequisites:**
-- Chocolatey must be installed: `choco --version`
-
-**Output:**
-- `signalbox.X.Y.Z.nupkg` — Ready to submit to Chocolatey or install locally
-
----
-
-### New-WingetManifest.ps1
-
-Generates Windows Package Manager (winget) manifests from a published release.
-
-**Usage:**
-```powershell
 .\packaging\winget\New-WingetManifest.ps1 -Tag v1.2.3 -OutputDirectory dist\winget
-```
-
-**Parameters:**
-- `-Tag` (required): Release tag in format `vMAJOR.MINOR.PATCH`
-- `-OutputDirectory` (required): Directory where manifests are created
-- `-Repository` (optional): GitHub repository in format `owner/repo` (default: `kaladinstorm84/SignalBox`)
-
-**What it does:**
-1. Downloads the Windows x64 ZIP archive and `SHA256SUMS.txt` from the release
-2. Verifies the checksum matches the published entry
-3. Generates three YAML manifest files:
-   - `kaladinstorm84.SignalBox.installer.yaml` — Installer details
-   - `kaladinstorm84.SignalBox.locale.en-US.yaml` — Localization and metadata
-   - `kaladinstorm84.SignalBox.yaml` — Version information
-
-**Prerequisites:**
-- PowerShell 5.1+ (Windows default)
-
-**Output:**
-- `kaladinstorm84.SignalBox/X.Y.Z/` — Directory ready for PR submission to [winget-pkgs](https://github.com/microsoft/winget-pkgs)
-
-**Next steps:**
-1. Download the generated directory
-2. Fork https://github.com/microsoft/winget-pkgs
-3. Create PR with structure: `manifests/k/kaladinstorm84/SignalBox/X.Y.Z/`
-
-See [Package Managers](../help/package-managers.md) for detailed instructions.
-
----
-
-### New-ScoopManifest.ps1
-
-Generates a Scoop bucket manifest from a published release.
-
-**Usage:**
-```powershell
 .\packaging\scoop\New-ScoopManifest.ps1 -Tag v1.2.3 -OutputDirectory dist\scoop
 ```
 
-**Parameters:**
-- `-Tag` (required): Release tag in format `vMAJOR.MINOR.PATCH`
-- `-OutputDirectory` (required): Directory where the manifest is created
-- `-Repository` (optional): GitHub repository in format `owner/repo` (default: `kaladinstorm84/SignalBox`)
+All three generators download the Windows x64 ZIP and `SHA256SUMS.txt`, check the
+downloaded archive's SHA-256, and fail on missing or mismatched checksums.
+`-Repository owner/repo` overrides the release source (default:
+`kaladinstorm84/SignalBox`).
 
-**What it does:**
-1. Downloads the Windows x64 ZIP archive and `SHA256SUMS.txt` from the release
-2. Verifies the checksum matches the published entry
-3. Generates a JSON manifest with:
-   - Installer URL and SHA256 hash
-   - Binary name and description
-   - Auto-update configuration for future releases
+| Script | Output under `-OutputDirectory` | Extra prerequisite |
+| --- | --- | --- |
+| [New-ChocolateyPackage.ps1](chocolatey/New-ChocolateyPackage.ps1) | `signalbox.MAJOR.MINOR.PATCH.nupkg` | Chocolatey |
+| [New-WingetManifest.ps1](winget/New-WingetManifest.ps1) | Three YAML files in `kaladinstorm84.SignalBox/MAJOR.MINOR.PATCH/` | None |
+| [New-ScoopManifest.ps1](scoop/New-ScoopManifest.ps1) | `signalbox.json` | None |
 
-**Prerequisites:**
-- PowerShell 5.1+ (Windows default)
+The Chocolatey script runs `choco pack`. Install/uninstall testing and `choco push`
+are separate release workflow steps, not actions performed by that script.
 
-**Output:**
-- `signalbox.json` — Manifest ready for PR submission to [ScoopInstaller/Main-Bucket](https://github.com/ScoopInstaller/Main-Bucket)
+## Automatic fork and PR submission
 
-**Next steps:**
-1. Download the generated `signalbox.json`
-2. If repository meets Scoop criteria (500+ stars, 150+ forks):
-   - Fork https://github.com/ScoopInstaller/Main-Bucket
-   - Create PR with file at `bucket/signalbox.json`
-3. Otherwise:
-   - Create custom bucket repository
-   - Add manifest to `bucket/signalbox.json`
-   - Users install with: `scoop bucket add signalbox https://your-bucket-url`
+[Submit-ManifestPullRequest.ps1](Submit-ManifestPullRequest.ps1) accepts:
 
-See [Package Managers](../help/package-managers.md) for detailed instructions.
+- `-PackageManager winget|scoop`
+- `-Tag vMAJOR.MINOR.PATCH`
+- `-ManifestDirectory`: the output root passed to the corresponding generator
+- `-Repository owner/repo`: release repository used in the PR description
 
----
-
-## Common Workflow
-
-The release workflow automatically runs these scripts for stable releases (non-prerelease):
-
-1. **publish** job creates the GitHub release with archives and checksums
-2. **chocolatey** job runs and automatically submits to Chocolatey
-3. **winget-manifest** job generates manifests (uploaded as artifact)
-4. **scoop-manifest** job generates manifest (uploaded as artifact)
-
-For manual testing or offline releases:
+It requires GitHub CLI and `GH_TOKEN` in the environment. These commands **write
+to GitHub**:
 
 ```powershell
-# Test locally (after a release is published)
-.\packaging\chocolatey\New-ChocolateyPackage.ps1 -Tag v1.2.3 -OutputDirectory dist
-.\packaging\winget\New-WingetManifest.ps1 -Tag v1.2.3 -OutputDirectory dist
-.\packaging\scoop\New-ScoopManifest.ps1 -Tag v1.2.3 -OutputDirectory dist
+.\packaging\Submit-ManifestPullRequest.ps1 -PackageManager winget -Tag v1.2.3 -ManifestDirectory dist\winget
+.\packaging\Submit-ManifestPullRequest.ps1 -PackageManager scoop -Tag v1.2.3 -ManifestDirectory dist\scoop
 ```
 
----
+The fixed targets are `microsoft/winget-pkgs` and `ScoopInstaller/Main`.
+The script creates/reuses a personal fork, commits the generated files on a
+release-specific branch, and opens a PR. Existing open/merged PRs are preserved;
+closed, unmerged PRs and conflicting branch contents require manual intervention.
+No branch is force-pushed.
 
-## Troubleshooting
+See [Package managers](../help/package-managers.md) for the
+`PACKAGE_MANAGER_TOKEN` secret, per-channel enable switches, retries, and
+community acceptance requirements. Artifact generation works without that secret.
 
-### "Could not download" errors
+## Validation
 
-The scripts retry up to 6 times with 10-second delays. This handles transient GitHub/network issues. If errors persist:
-- Verify the tag format is correct: `v1.2.3`
-- Confirm the release is published (not still in draft)
-- Check that the Windows x64 ZIP exists in the release
-
-### JSON/YAML validation errors
-
-Manifests should be valid per schema. To test locally:
+The focused Pester tests mock downloads and all GitHub writes:
 
 ```powershell
-# winget (requires winget installed)
-winget validate manifests/k/kaladinstorm84/SignalBox/1.2.3/kaladinstorm84.SignalBox.yaml
-
-# Scoop (validate JSON)
-ConvertFrom-Json (Get-Content signalbox.json -Raw)
+$result = Invoke-Pester -Script .\packaging\Manifests.Tests.ps1 -PassThru
+if ($result.FailedCount -gt 0) { throw 'Packaging tests failed' }
 ```
 
-### Chocolatey package not created
+The tests use Pester 3/4 syntax (Windows PowerShell includes Pester 3.4).
+For a generated winget manifest, validate the **directory**, not only the version
+file:
 
-Ensure:
-- Chocolatey is installed: `choco --version`
-- You have write permissions to the output directory
-- The downloaded ZIP checksum is verified before packing
+```powershell
+winget validate --manifest .\dist\winget\kaladinstorm84.SignalBox\1.2.3
+```
 
----
-
-## See Also
-
-- [Releasing.md](../help/releasing.md) — Complete release process
-- [Package Managers](../help/package-managers.md) — Submission and installation instructions
+See [Releasing](../help/releasing.md) for the full release process.
