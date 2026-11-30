@@ -216,17 +216,16 @@ func TestInitProjectGuideExamples(t *testing.T) {
 	}
 
 	t.Chdir(dir)
-	_, pipelines, err := loadProject()
+	cfg, pipelines, err := loadProject()
 	if err != nil {
 		t.Fatalf("load generated guide examples: %v", err)
 	}
-	if pipelines["count-words"] == nil {
-		t.Fatal("guide is missing the plugin example pipeline")
+	for _, name := range []string{"count-words", "handbook-answer", "ticket-triage", "launch-review"} {
+		if pipelines[name] == nil {
+			t.Fatalf("guide is missing the %q example pipeline", name)
+		}
 	}
 	handbook := pipelines["handbook-answer"]
-	if handbook == nil {
-		t.Fatal("guide is missing the knowledge-base example pipeline")
-	}
 	content, err := knowledgebase.New(dir).Content(handbook.Nodes[0].KnowledgeBases)
 	if err != nil {
 		t.Fatalf("load example knowledge: %v", err)
@@ -237,5 +236,141 @@ func TestInitProjectGuideExamples(t *testing.T) {
 	}
 	if len(policy) == 0 || !strings.Contains(content, string(policy)) {
 		t.Fatalf("example agent does not receive its knowledge document: %q", content)
+	}
+
+	t.Run("structured triage", func(t *testing.T) {
+		if _, err := exec.LookPath("python"); err != nil {
+			t.Skip("Python is required to run the documented code step")
+		}
+		eng, err := buildEngine(cfg, pipelines, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execution := runGuideExample(t, eng, engine.StartOptions{
+			Pipeline: "ticket-triage",
+			Input:    "Checkout fails with error 500",
+			Params:   map[string]string{"product": "mobile"},
+			Files:    []engine.FileInput{{Name: "app.log", Data: []byte("Checkout request failed")}},
+		})
+		intake := executionRun(t, execution, "intake")
+		if !strings.Contains(intake.Output, "mobile support ticket") ||
+			!strings.Contains(intake.Output, "Checkout request failed") {
+			t.Fatalf("triage did not receive substituted params and inline files: %q", intake.Output)
+		}
+		check := executionRun(t, execution, "check")
+		if check.Status != engine.StatusCompleted || len(check.SchemaAttempts) != 1 || !check.SchemaAttempts[0].Valid {
+			t.Fatalf("documented script did not produce conforming JSON: %+v", check)
+		}
+		writer := executionRun(t, execution, "reply_writer")
+		if !strings.Contains(writer.Input, check.Output) ||
+			!strings.Contains(writer.Input, intake.Output) ||
+			!strings.Contains(writer.Output, string(policy)) {
+			t.Fatalf("reply is missing structured handoff, additional input or knowledge: %+v", writer)
+		}
+		gate := executionRun(t, execution, "reply_gate")
+		if gate.Decision != "approve" || gate.Output != writer.Output {
+			t.Fatalf("documented gate did not approve and preserve the reply: %+v", gate)
+		}
+		edit := executionRun(t, execution, "final_edit")
+		if edit.Input != gate.Output || edit.EditedBy != "guide-test" ||
+			len(execution.FinalOutputs) != 1 || execution.FinalOutputs[0].Output != edit.Input+"\n\nReviewed by guide test." {
+			t.Fatalf("manual edit did not become the final output: %+v", execution.FinalOutputs)
+		}
+		for _, run := range execution.Runs {
+			if run.NodeID == "incident_review" || run.NodeID == "escalation_review" {
+				t.Fatalf("mock low-severity approval incorrectly took a conditional branch: %s", run.NodeID)
+			}
+		}
+	})
+
+	t.Run("chained discussion", func(t *testing.T) {
+		if _, err := exec.LookPath("python"); err != nil {
+			t.Skip("Python is required to run the documented child pipeline's plugin")
+		}
+		eng, err := buildEngine(cfg, pipelines, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		execution := runGuideExample(t, eng, engine.StartOptions{
+			Pipeline: "launch-review",
+			Input:    "Launch notes for the new export feature",
+			Params:   map[string]string{"audience": "staff"},
+		})
+		draft := executionRun(t, execution, "draft")
+		if len(draft.ChildExecutions) != 1 {
+			t.Fatalf("guide example did not run one child execution: %+v", draft.ChildExecutions)
+		}
+		child, err := eng.Get(draft.ChildExecutions[0])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if child.Status != engine.StatusCompleted || draft.Output != executionRun(t, child, "coordinator").Output {
+			t.Fatalf("child section output was not handed to the parent: %+v", draft)
+		}
+		for _, run := range child.Runs {
+			if run.NodeID == "review" || run.NodeID == "publisher" {
+				t.Fatalf("child section ran beyond its documented until boundary: %s", run.NodeID)
+			}
+		}
+		panel := executionRun(t, execution, "panel")
+		if panel.Input != draft.Output || panel.Session == nil ||
+			panel.Session.Outcome != engine.OutcomeNoConsensus || panel.Session.Round != 3 {
+			t.Fatalf("mock discussion did not finish via the no-consensus path: %+v", panel)
+		}
+		if len(execution.Chunks) != 1 || execution.Chunks[0].Title != "Confirm the notes suit staff" {
+			t.Fatalf("parameterized initial chunk was not created: %+v", execution.Chunks)
+		}
+		signoff := executionRun(t, execution, "signoff")
+		if signoff.ApprovedBy != "guide-test" ||
+			!strings.Contains(signoff.Input, "The panel did not reach consensus") ||
+			!strings.Contains(signoff.Input, panel.Output) {
+			t.Fatalf("no-consensus route did not reach human sign-off with discussion output: %+v", signoff)
+		}
+	})
+}
+
+func runGuideExample(t *testing.T, eng *engine.Engine, opts engine.StartOptions) *engine.Execution {
+	t.Helper()
+	id, err := eng.StartWith(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer eng.Cancel(id)
+	done, err := eng.Wait(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticker := time.NewTicker(10 * time.Millisecond)
+	defer ticker.Stop()
+	timeout := time.NewTimer(15 * time.Second)
+	defer timeout.Stop()
+	for {
+		select {
+		case <-done:
+			execution, err := eng.Get(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if execution.Status != engine.StatusCompleted {
+				t.Fatalf("guide example %s ended %s: %s", opts.Pipeline, execution.Status, execution.Error)
+			}
+			return execution
+		case <-timeout.C:
+			t.Fatalf("guide example %s did not finish within 15 seconds", opts.Pipeline)
+		case <-ticker.C:
+			for _, run := range eng.WaitingRetries(id) {
+				t.Fatalf("guide example %s requires retry at %s: %s", opts.Pipeline, run.NodeID, run.Error)
+			}
+			for _, run := range eng.WaitingApprovals(id) {
+				if err := eng.Approve(id, run.ID, true, "guide-test", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, run := range eng.WaitingManualEdits(id) {
+				if err := eng.SubmitManualEdit(id, run.ID, run.Input+"\n\nReviewed by guide test.", "guide-test"); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
 	}
 }

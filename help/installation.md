@@ -85,10 +85,17 @@ The sample files are:
 - `knowledge-bases/project-handbook/policy.md`
 
 `signalbox init` also creates an `AGENTS.md` project guide with layout,
-workflow, pipeline-authoring conventions, and examples for creating script
-plugins and knowledge bases, plus a `.gitignore` for local execution state.
+workflow and a pipeline-feature reference: node types, routing and rework,
+orchestration, sessions and chunks, child pipelines, schemas, parameters,
+uploads, context, runtime settings and retries, variables, MCP, imports,
+plugins, knowledge bases and registry sharing. It includes runnable mock
+examples for structured triage and a chained discussion, plus plugin and
+knowledge-base examples. A `.gitignore` excludes local execution state.
 Existing scaffold files are left untouched by default; pass `--force` to
 overwrite them, including the sample plugin and knowledge document.
+To refresh only an existing guide, initialize a separate temporary project
+and copy its `AGENTS.md` after reviewing it; `--force` overwrites all scaffold
+files, not just the guide.
 
 #### Update an installed version
 
