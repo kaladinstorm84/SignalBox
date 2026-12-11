@@ -38,6 +38,6 @@ agents:
       approved change. One bullet per user-visible effect.
 
   - id: unused_helper
-    runtime: codex
+    runtime: copilot
     description: Not imported by review-kit.yaml; shows that only selected agents are pulled in.
     prompt: Summarise the input.

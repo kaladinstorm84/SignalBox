@@ -14,7 +14,7 @@ params:
 entry: create_change
 templates:
   - id: planner
-    runtime: codex
+    runtime: copilot
     format: true
 agents:
   - id: create_change

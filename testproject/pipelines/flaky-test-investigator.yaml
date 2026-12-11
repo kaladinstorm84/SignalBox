@@ -13,7 +13,7 @@ entry: collect_evidence
 templates:
   - id: investigator
     type: standard
-    runtime: codex
+    runtime: copilot
     retry: {count: 2, backoff: 2s}
     context: {strategy: none, window: 0}
     include_memory: true
@@ -76,7 +76,7 @@ agents:
 
   - id: evidence_gate
     type: llm_gate
-    runtime: codex
+    runtime: copilot
     retry: {count: 2, backoff: 2s}
     context: {strategy: own, window: 1}
     include_memory: true
@@ -102,7 +102,7 @@ agents:
 
   - id: final_report
     type: standard
-    runtime: codex
+    runtime: copilot
     format: true
     description: Returns the human-reviewed triage report as the user-facing result.
     prompt: |

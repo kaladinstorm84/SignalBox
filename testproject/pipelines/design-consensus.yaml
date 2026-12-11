@@ -8,7 +8,7 @@ entry: design_brief
 agents:
   - id: design_brief
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Shapes the request into a concise design brief for review.
     prompt: |
       Turn the request into a concise design brief containing the goal, users,
@@ -46,7 +46,7 @@ agents:
 
   - id: codex_architect
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Develops the technical architecture and summarizes agreement.
     prompt: |
       You are the software architect. Evaluate whether the proposal is
@@ -83,7 +83,7 @@ agents:
 
   - id: design_record
     type: standard
-    runtime: codex
+    runtime: copilot
     format: true
     description: Produces a concise record of the unanimously agreed design.
     prompt: |
@@ -93,7 +93,7 @@ agents:
 
   - id: unresolved_design
     type: standard
-    runtime: codex
+    runtime: copilot
     format: true
     description: Records disagreements and decisions needed after the session.
     prompt: |

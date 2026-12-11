@@ -111,6 +111,13 @@ func (l *Loader) parseTriggerNode(rawTrigger RawTriggerNode) (*Trigger, error) {
 		}
 	}
 
+	// Extract enabled field
+	if enabledVal, exists := rawTrigger["enabled"]; exists {
+		if enabled, ok := enabledVal.(bool); ok {
+			trigger.Enabled = &enabled
+		}
+	}
+
 	// Parse type-specific configuration
 	var err error
 	switch trigger.Type {
@@ -120,6 +127,8 @@ func (l *Loader) parseTriggerNode(rawTrigger RawTriggerNode) (*Trigger, error) {
 		trigger.Config, err = l.parseFileWatcherConfig(rawTrigger)
 	case TriggerTypeDatabasePoll:
 		trigger.Config, err = l.parseDatabasePollConfig(rawTrigger)
+	case TriggerTypeAPIPoll:
+		trigger.Config, err = l.parseAPIPollerConfig(rawTrigger)
 	case TriggerTypeKafka:
 		trigger.Config, err = l.parseKafkaConfig(rawTrigger)
 	case TriggerTypeManual:
@@ -262,6 +271,191 @@ func (l *Loader) parseKafkaConfig(raw RawTriggerNode) (*KafkaConfig, error) {
 	return config, nil
 }
 
+func (l *Loader) parseAPIPollerConfig(raw RawTriggerNode) (*APIPollerConfig, error) {
+	config := &APIPollerConfig{}
+
+	if url, ok := raw["url"].(string); ok {
+		config.URL = url
+	} else {
+		return nil, fmt.Errorf("api_poll trigger missing 'url' field")
+	}
+
+	if method, ok := raw["method"].(string); ok {
+		config.Method = method
+	} else {
+		config.Method = "GET"
+	}
+
+	if pollInterval, ok := raw["poll_interval"].(int); ok {
+		config.PollInterval = pollInterval
+	} else if pollInterval, ok := raw["poll_interval"].(float64); ok {
+		config.PollInterval = int(pollInterval)
+	} else {
+		return nil, fmt.Errorf("api_poll trigger missing 'poll_interval' field")
+	}
+
+	if headers, ok := raw["headers"].(map[string]interface{}); ok {
+		config.Headers = make(map[string]string)
+		for k, v := range headers {
+			if val, ok := v.(string); ok {
+				config.Headers[k] = val
+			}
+		}
+	}
+
+	if body, ok := raw["body"].(string); ok {
+		config.Body = body
+	}
+
+	if jsonPath, ok := raw["json_path"].(string); ok {
+		config.JSONPath = jsonPath
+	}
+
+	if successCode, ok := raw["success_code"].(int); ok {
+		config.SuccessCode = successCode
+	} else if successCode, ok := raw["success_code"].(float64); ok {
+		config.SuccessCode = int(successCode)
+	} else {
+		config.SuccessCode = 200
+	}
+
+	if timeout, ok := raw["timeout"].(int); ok {
+		config.Timeout = timeout
+	} else if timeout, ok := raw["timeout"].(float64); ok {
+		config.Timeout = int(timeout)
+	} else {
+		config.Timeout = 30
+	}
+
+	return config, nil
+}
+
 func now() time.Time {
 	return time.Now().UTC()
+}
+
+// Save writes triggers back to the triggers file.
+func (l *Loader) Save(triggers map[string]*Trigger) error {
+	triggersPath := filepath.Join(l.projectRoot, l.triggersDir)
+
+	// Collect triggers and sort by ID for consistent output
+	triggerIDs := make([]string, 0, len(triggers))
+	for id := range triggers {
+		triggerIDs = append(triggerIDs, id)
+	}
+	sortTriggerIDs(triggerIDs)
+
+	triggerList := make([]map[string]interface{}, 0, len(triggerIDs))
+
+	for _, id := range triggerIDs {
+		trigger := triggers[id]
+		triggerMap := map[string]interface{}{
+			"id":       trigger.ID,
+			"type":     string(trigger.Type),
+			"pipeline": trigger.Pipeline,
+		}
+
+		// Add enabled field if it's explicitly set
+		if trigger.Enabled != nil {
+			triggerMap["enabled"] = *trigger.Enabled
+		}
+
+		// Add input_mapping if present
+		if trigger.InputMapping != nil && len(trigger.InputMapping) > 0 {
+			triggerMap["input_mapping"] = trigger.InputMapping
+		}
+
+		// Add type-specific config
+		switch trigger.Type {
+		case TriggerTypeSchedule:
+			if config, ok := trigger.Config.(*ScheduleConfig); ok {
+				triggerMap["cron"] = config.Cron
+				if config.Timezone != "" && config.Timezone != "UTC" {
+					triggerMap["timezone"] = config.Timezone
+				}
+			}
+		case TriggerTypeFileWatcher:
+			if config, ok := trigger.Config.(*FileWatcherConfig); ok {
+				triggerMap["directory"] = config.Directory
+				triggerMap["pattern"] = config.Pattern
+				if config.PollInterval > 0 {
+					triggerMap["poll_interval"] = config.PollInterval
+				}
+				if config.Action != "" {
+					triggerMap["action"] = config.Action
+				}
+				if config.ActionDir != "" {
+					triggerMap["action_dir"] = config.ActionDir
+				}
+			}
+		case TriggerTypeDatabasePoll:
+			if config, ok := trigger.Config.(*DatabasePollConfig); ok {
+				triggerMap["database"] = config.Database
+				triggerMap["query"] = config.Query
+				if config.PollInterval > 0 {
+					triggerMap["poll_interval"] = config.PollInterval
+				}
+				if config.MarkProcessed {
+					triggerMap["mark_processed"] = config.MarkProcessed
+				}
+				if config.UpdateQuery != "" {
+					triggerMap["update_query"] = config.UpdateQuery
+				}
+				if config.MaxRowsPerPoll > 0 {
+					triggerMap["max_rows_per_poll"] = config.MaxRowsPerPoll
+				}
+			}
+		case TriggerTypeAPIPoll:
+			if config, ok := trigger.Config.(*APIPollerConfig); ok {
+				triggerMap["url"] = config.URL
+				if config.Method != "" && config.Method != "GET" {
+					triggerMap["method"] = config.Method
+				}
+				triggerMap["poll_interval"] = config.PollInterval
+				if len(config.Headers) > 0 {
+					triggerMap["headers"] = config.Headers
+				}
+				if config.Body != "" {
+					triggerMap["body"] = config.Body
+				}
+				if config.JSONPath != "" {
+					triggerMap["json_path"] = config.JSONPath
+				}
+				if config.SuccessCode != 200 {
+					triggerMap["success_code"] = config.SuccessCode
+				}
+				if config.Timeout > 0 && config.Timeout != 30 {
+					triggerMap["timeout"] = config.Timeout
+				}
+			}
+		}
+
+		triggerList = append(triggerList, triggerMap)
+	}
+
+	yamlData := map[string]interface{}{
+		"triggers": triggerList,
+	}
+
+	data, err := yaml.Marshal(yamlData)
+	if err != nil {
+		return fmt.Errorf("failed to marshal triggers: %w", err)
+	}
+
+	if err := os.WriteFile(triggersPath, data, 0644); err != nil {
+		return fmt.Errorf("failed to write triggers file: %w", err)
+	}
+
+	return nil
+}
+
+// sortTriggerIDs sorts trigger IDs alphabetically
+func sortTriggerIDs(ids []string) {
+	for i := 0; i < len(ids)-1; i++ {
+		for j := i + 1; j < len(ids); j++ {
+			if ids[j] < ids[i] {
+				ids[i], ids[j] = ids[j], ids[i]
+			}
+		}
+	}
 }

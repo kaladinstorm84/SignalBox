@@ -67,6 +67,10 @@ triggers:
 - **type**: `schedule`, `watch_directory`, `database_poll`, or `manual`
 - **pipeline**: Name of the pipeline to execute
 - **input_mapping**: Template expressions that map trigger data to pipeline inputs
+- **enabled**: Enable or disable the trigger (default: true if omitted)
+  - Set to `false` to temporarily disable without removing configuration
+  - Useful for testing or pausing automation without deleting the trigger
+  - Example: `enabled: false`
 
 ### Type-Specific Configuration
 
@@ -119,6 +123,184 @@ Use dot notation for nested objects:
 input_mapping:
   customer_name: "{{ trigger.customer.name }}"
 ```
+
+## Trigger Conditions
+
+Conditions allow you to filter trigger events based on data values. When a condition is set, the pipeline only executes if the condition evaluates to true.
+
+### Condition Syntax
+
+Conditions use a simple `field operator value` format:
+
+```yaml
+triggers:
+  - id: order-processor
+    type: database_poll
+    pipeline: process_orders
+    database: ./data/app.db
+    query: "SELECT id, amount FROM orders LIMIT 10"
+    condition: "amount > 100"  # Only fire for orders over $100
+    poll_interval: 60
+    input_mapping:
+      order_id: "{{ trigger.id }}"
+      amount: "{{ trigger.amount }}"
+```
+
+### Supported Operators
+
+| Operator | Usage | Example |
+|----------|-------|---------|
+| `==` | Equal to | `status == 'active'` |
+| `!=` | Not equal to | `status != 'completed'` |
+| `>` | Greater than (numeric) | `amount > 1000` |
+| `<` | Less than (numeric) | `retries < 3` |
+| `>=` | Greater or equal (numeric) | `priority >= 5` |
+| `<=` | Less or equal (numeric) | `attempts <= 10` |
+
+### Condition Examples
+
+**Numeric Comparisons:**
+```yaml
+condition: "count > 0"           # Non-zero counts only
+condition: "amount >= 1000"      # Large amounts
+condition: "retries < 5"         # Failed items with retry budget
+```
+
+**String Comparisons:**
+```yaml
+condition: "status == 'pending'"      # Specific status
+condition: "status != 'completed'"    # Exclude completed items
+condition: "priority == 'high'"       # High priority only
+```
+
+**API Response Filtering:**
+```yaml
+- id: api-monitor
+  type: api_poll
+  pipeline: handle-failures
+  url: "http://localhost:8080/api/status"
+  json_path: "items"
+  condition: "status != 'success'"
+```
+
+**Database Row Filtering:**
+```yaml
+- id: bulk-processor
+  type: database_poll
+  pipeline: process-items
+  database: ./data.db
+  query: "SELECT id, value FROM items LIMIT 100"
+  condition: "value > 500"
+```
+
+### Condition Evaluation
+
+- **Missing Fields**: If a field referenced in the condition doesn't exist in trigger data:
+  - `==` returns false (field doesn't match)
+  - `!=` returns true (field is different from value)
+  - Numeric operators return false
+
+- **Empty Conditions**: Triggers without a condition field always execute
+
+- **Quoted Strings**: Use single or double quotes for string values:
+  ```yaml
+  condition: "status == 'active'"   # single quotes
+  condition: "status == \"active\"" # double quotes
+  ```
+
+- **Type Coercion**: Numeric values are automatically converted:
+  ```yaml
+  condition: "amount > 100"    # Works with numeric types
+  condition: "count == 5"      # Converts strings to numbers if possible
+  ```
+
+### Use Cases
+
+**High-Value Order Processing:**
+```yaml
+- id: order-processor
+  type: database_poll
+  condition: "total > 5000"  # Only process high-value orders
+```
+
+**Failure Monitoring:**
+```yaml
+- id: api-monitor
+  type: api_poll
+  condition: "status != 'success'"  # Alert on failures only
+```
+
+**Selective File Processing:**
+```yaml
+- id: file-processor
+  type: watch_directory
+  # Note: Conditions not currently supported for file watchers
+  # but can be implemented in pipeline logic
+```
+
+## Trigger Enable/Disable
+
+Triggers can be temporarily disabled without removing their configuration from the YAML file.
+
+### Disabling a Trigger
+
+```yaml
+- id: hourly-sync
+  type: schedule
+  pipeline: sync-job
+  cron: "0 * * * *"
+  enabled: false  # Trigger is disabled
+  input_mapping:
+    sync_id: "{{ uuid }}"
+```
+
+### How It Works
+
+- **Enabled** (default when omitted): Trigger fires normally according to its configuration
+- **Disabled** (enabled: false): Trigger is loaded but never fires
+  - Polling still runs (to track state)
+  - Fire conditions are checked
+  - **But execution is skipped**
+
+### Use Cases
+
+**Testing:**
+```yaml
+- id: test-trigger
+  type: schedule
+  pipeline: test-job
+  enabled: false  # Disabled during development
+  cron: "0 * * * *"
+```
+
+**Pausing Automation:**
+```yaml
+- id: production-sync
+  type: api_poll
+  pipeline: sync-data
+  enabled: false  # Temporarily paused
+  url: "http://api.example.com/data"
+  poll_interval: 60
+```
+
+**Maintenance:**
+```yaml
+- id: backup-job
+  type: schedule
+  pipeline: backup
+  enabled: false  # Disabled during maintenance window
+  cron: "0 2 * * *"
+```
+
+### Runtime Status
+
+Triggers have three runtime statuses (not in YAML):
+
+| Status | Meaning | Behavior |
+|--------|---------|----------|
+| `active` | Trigger is running normally | Fires based on configuration |
+| `inactive` | Trigger is disabled or stopped | Never fires |
+| `error` | Last execution failed | Fires but was unable to queue execution |
 
 ## Runners
 
@@ -282,4 +464,4 @@ Tests cover:
 - Trigger history with filtering and search
 - Dynamic trigger updates without restart
 - Trigger rate limiting and backpressure
-- Conditional triggers (if-then workflows)
+- Complex conditions (AND/OR logic, nested field comparisons)

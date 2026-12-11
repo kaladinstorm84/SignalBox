@@ -7,7 +7,7 @@ entry: supplier_brief
 agents:
   - id: supplier_brief
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Establishes supplier identity, purchasing requirements, and evidence.
     prompt: |
       Prepare a due-diligence brief for one supplier using the supplied input.
@@ -56,7 +56,7 @@ agents:
 
   - id: financial_review
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Reviews financial resilience and continuity of supply.
     prompt: |
       Assess financial viability for the engagement described in the brief.
@@ -82,7 +82,7 @@ agents:
 
   - id: operational_review
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Assesses delivery capacity, quality, resilience, and service support.
     prompt: |
       Assess whether this supplier can reliably deliver the proposed engagement.
@@ -106,7 +106,7 @@ agents:
 
   - id: compliance_review
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Reviews entity legitimacy, regulatory exposure, and ethical sourcing.
     prompt: |
       Assess supplier compliance risks relevant to the engagement and locations.
@@ -130,7 +130,7 @@ agents:
 
   - id: security_review
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Assesses security and privacy exposure proportional to access.
     prompt: |
       Assess supplier security and privacy suitability for the data, systems,
@@ -155,7 +155,7 @@ agents:
 
   - id: commercial_review
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Assesses commercial fit, reputation, value, and exit options.
     prompt: |
       Assess commercial and strategic viability for this specific engagement.
@@ -179,7 +179,7 @@ agents:
 
   - id: viability_assessment
     type: standard
-    runtime: codex
+    runtime: copilot
     additional-input: [supplier_brief]
     format: true
     description: Consolidates evidence into a decision-ready recommendation.
@@ -241,7 +241,7 @@ agents:
     handoff: [supplier_approval]
   - id: revise_assessment
     type: standard
-    runtime: codex
+    runtime: copilot
     additional-input:
       - supplier_brief
       - financial_review

@@ -130,11 +130,11 @@ type deliveredInput struct {
 // reworkState gives a rejection loop its own fan-in counts and buffers, so
 // repeated deliveries cannot consume inputs belonging to the original graph.
 type reworkState struct {
-	counts              map[string]int
-	joins               map[string][]deliveredInput
-	returnTo            string
-	gates               map[string]int
-	gateAutoRevisions   map[string]int // tracks automatic AI-revision count per gate
+	counts            map[string]int
+	joins             map[string][]deliveredInput
+	returnTo          string
+	gates             map[string]int
+	gateAutoRevisions map[string]int // tracks automatic AI-revision count per gate
 }
 
 // stageState tracks the chains currently running on behalf of one
@@ -1334,7 +1334,7 @@ func (eng *Engine) finishRunRejected(le *liveExec, run *NodeRun, node *pipeline.
 		if work != nil && work.gateAutoRevisions != nil {
 			autoRevisions = work.gateAutoRevisions[node.ID]
 		}
-		
+
 		// Check if we should attempt auto-revision first
 		if node.AutoRevise != "" && autoRevisions < node.MaxRevisions {
 			if work == nil {

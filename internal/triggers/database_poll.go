@@ -12,12 +12,13 @@ import (
 
 // DatabasePollRunner manages database poll triggers.
 type DatabasePollRunner struct {
-	mu              sync.RWMutex
-	manager         *Manager
-	pollers         map[string]*dbPoller // TriggerID -> Poller
-	connections     map[string]*sql.DB   // DB path -> Connection
-	ctx             context.Context
-	cancel          context.CancelFunc
+	mu          sync.RWMutex
+	manager     *Manager
+	pollers     map[string]*dbPoller // TriggerID -> Poller
+	connections map[string]*sql.DB   // DB path -> Connection
+	ctx         context.Context
+	cancel      context.CancelFunc
+	condEval    *ConditionEvaluator
 }
 
 // dbPoller polls a database for new records.
@@ -43,6 +44,7 @@ func NewDatabasePollRunner(manager *Manager) *DatabasePollRunner {
 		connections: make(map[string]*sql.DB),
 		ctx:         ctx,
 		cancel:      cancel,
+		condEval:    NewConditionEvaluator(),
 	}
 }
 
@@ -208,8 +210,29 @@ func (dpr *DatabasePollRunner) fireDatabasePoll(poller *dbPoller, rowData map[st
 		return
 	}
 
-	if trigger.Status == StatusInactive {
+	if trigger.Status == StatusInactive || !trigger.IsEnabled() {
 		return
+	}
+
+	// Check condition if set
+	config, ok := trigger.Config.(*DatabasePollConfig)
+	if ok && config.Condition != "" {
+		passes, err := dpr.condEval.Evaluate(config.Condition, rowData)
+		if err != nil {
+			// Log the condition evaluation error in execution
+			exec := &TriggerExecution{
+				ID:        generateExecutionID(),
+				TriggerID: poller.triggerID,
+				Status:    "failed",
+				Error:     fmt.Sprintf("condition evaluation failed: %v", err),
+				StartedAt: time.Now().UTC(),
+			}
+			dpr.manager.QueueExecution(exec)
+			return
+		}
+		if !passes {
+			return // Condition not met, don't fire
+		}
 	}
 
 	// Create execution
@@ -301,4 +324,22 @@ func (dpr *DatabasePollRunner) CloseConnection(dbPath string) error {
 	}
 
 	return nil
+}
+
+// TriggerNow immediately triggers a poll for the given trigger.
+func (dpr *DatabasePollRunner) TriggerNow(triggerID string) {
+	dpr.mu.RLock()
+	poller, exists := dpr.pollers[triggerID]
+	dpr.mu.RUnlock()
+
+	if !exists {
+		return
+	}
+
+	db, err := dpr.getConnection(poller.database)
+	if err != nil {
+		return
+	}
+
+	dpr.checkDatabase(db, poller)
 }

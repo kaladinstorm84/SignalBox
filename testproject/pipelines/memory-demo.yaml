@@ -9,7 +9,7 @@ entry: analyze
 agents:
   - id: analyze
     type: standard
-    runtime: codex
+    runtime: copilot
     include_memory: true
     description: Analyze structured input using prior pipeline knowledge as reference context.
     prompt: |
@@ -24,7 +24,7 @@ agents:
 
   - id: validate
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Validate findings and prepare for memory
     prompt: |
       Review the analysis. Ensure findings are:
@@ -40,7 +40,7 @@ agents:
 
   - id: update_memory
     type: standard
-    runtime: codex
+    runtime: copilot
     include_memory: true
     description: Propose a complete replacement Markdown knowledge document.
     prompt: |
@@ -58,7 +58,7 @@ agents:
 
   - id: report
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Format findings for delivery
     prompt: |
       Format the findings as a final report for the user.

@@ -1,0 +1,27 @@
+# Example pipeline triggered by API polling
+# This pipeline demonstrates how the api-execution-monitor trigger
+# can automatically kick off approvals based on API responses.
+#
+# The api-execution-monitor trigger polls /api/executions and creates
+# a new execution of this pipeline for each execution found.
+
+name: api-trigger-example
+description: >-
+  Simple mock pipeline triggered by API polling. 
+  Demonstrates automatic approval workflows based on API responses.
+entry: reviewer
+
+agents:
+  # Entry point: a simple approval node
+  - id: reviewer
+    type: approval
+    description: Approve or reject the execution passed from the API trigger
+    handoff: [finalizer]
+
+  # Final step after approval
+  - id: finalizer
+    type: standard
+    runtime: mock
+    description: Completes the workflow
+    prompt: |
+      You are the finalizer. Acknowledge the approval was processed.

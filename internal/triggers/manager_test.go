@@ -21,8 +21,8 @@ func TestEvaluatorBasicTemplates(t *testing.T) {
 				"source": "scheduled",
 				"count":  10,
 			},
-			triggerData: make(map[string]interface{}),
-			pipelineIn:  make(map[string]interface{}),
+			triggerData:  make(map[string]interface{}),
+			pipelineIn:   make(map[string]interface{}),
 			expectedKeys: []string{"source", "count"},
 		},
 		{
@@ -210,4 +210,128 @@ func TestCreateManualExecution(t *testing.T) {
 	if exec.Input["content"] != "test content" {
 		t.Errorf("unexpected input content: %v", exec.Input["content"])
 	}
+}
+
+func TestConditionEvaluation(t *testing.T) {
+	eval := NewConditionEvaluator()
+
+	tests := []struct {
+		name      string
+		condition string
+		data      map[string]interface{}
+		expected  bool
+		wantErr   bool
+	}{
+		{
+			name:      "empty condition always passes",
+			condition: "",
+			data:      map[string]interface{}{},
+			expected:  true,
+			wantErr:   false,
+		},
+		{
+			name:      "numeric greater than",
+			condition: "count > 5",
+			data:      map[string]interface{}{"count": 10},
+			expected:  true,
+			wantErr:   false,
+		},
+		{
+			name:      "numeric greater than fails",
+			condition: "count > 20",
+			data:      map[string]interface{}{"count": 10},
+			expected:  false,
+			wantErr:   false,
+		},
+		{
+			name:      "numeric equals",
+			condition: "count == 10",
+			data:      map[string]interface{}{"count": 10},
+			expected:  true,
+			wantErr:   false,
+		},
+		{
+			name:      "string equals with quotes",
+			condition: "status == 'active'",
+			data:      map[string]interface{}{"status": "active"},
+			expected:  true,
+			wantErr:   false,
+		},
+		{
+			name:      "string not equals",
+			condition: "status != 'completed'",
+			data:      map[string]interface{}{"status": "active"},
+			expected:  true,
+			wantErr:   false,
+		},
+		{
+			name:      "field not found with !=",
+			condition: "missing != 'value'",
+			data:      map[string]interface{}{},
+			expected:  true,
+			wantErr:   false,
+		},
+		{
+			name:      "field not found with ==",
+			condition: "missing == 'value'",
+			data:      map[string]interface{}{},
+			expected:  false,
+			wantErr:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			result, err := eval.Evaluate(tt.condition, tt.data)
+			if (err != nil) != tt.wantErr {
+				t.Errorf("got error %v, wantErr %v", err, tt.wantErr)
+			}
+			if result != tt.expected {
+				t.Errorf("got %v, expected %v", result, tt.expected)
+			}
+		})
+	}
+}
+
+func TestTriggerEnabled(t *testing.T) {
+	tests := []struct {
+		name     string
+		enabled  *bool
+		expected bool
+	}{
+		{
+			name:     "nil enabled field defaults to true",
+			enabled:  nil,
+			expected: true,
+		},
+		{
+			name:     "explicit true",
+			enabled:  boolPtr(true),
+			expected: true,
+		},
+		{
+			name:     "explicit false",
+			enabled:  boolPtr(false),
+			expected: false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			trigger := &Trigger{
+				ID:       "test",
+				Type:     TriggerTypeManual,
+				Pipeline: "test-pipeline",
+				Enabled:  tt.enabled,
+			}
+
+			if trigger.IsEnabled() != tt.expected {
+				t.Errorf("got %v, expected %v", trigger.IsEnabled(), tt.expected)
+			}
+		})
+	}
+}
+
+func boolPtr(b bool) *bool {
+	return &b
 }

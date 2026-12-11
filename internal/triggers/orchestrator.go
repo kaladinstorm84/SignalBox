@@ -6,16 +6,21 @@ import (
 	"sync"
 )
 
-// Orchestrator manages all trigger runners (schedule, file watcher, database poll).
+// ExecutionCallback is called when a trigger execution should start a pipeline.
+type ExecutionCallback func(exec *TriggerExecution) error
+
+// Orchestrator manages all trigger runners (schedule, file watcher, database poll, API poll).
 type Orchestrator struct {
-	mu          sync.RWMutex
-	manager     *Manager
-	schedule    *ScheduleRunner
-	fileWatcher *FileWatcherRunner
+	mu           sync.RWMutex
+	manager      *Manager
+	schedule     *ScheduleRunner
+	fileWatcher  *FileWatcherRunner
 	databasePoll *DatabasePollRunner
-	ctx         context.Context
-	cancel      context.CancelFunc
-	wg          sync.WaitGroup
+	apiPoller    *APIPollerRunner
+	ctx          context.Context
+	cancel       context.CancelFunc
+	wg           sync.WaitGroup
+	executor     ExecutionCallback
 }
 
 // NewOrchestrator creates a new trigger orchestrator.
@@ -27,6 +32,7 @@ func NewOrchestrator(manager *Manager) (*Orchestrator, error) {
 
 	fileWatcher := NewFileWatcherRunner(manager)
 	databasePoll := NewDatabasePollRunner(manager)
+	apiPoller := NewAPIPollerRunner(manager)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Orchestrator{
@@ -34,9 +40,17 @@ func NewOrchestrator(manager *Manager) (*Orchestrator, error) {
 		schedule:     schedule,
 		fileWatcher:  fileWatcher,
 		databasePoll: databasePoll,
+		apiPoller:    apiPoller,
 		ctx:          ctx,
 		cancel:       cancel,
 	}, nil
+}
+
+// SetExecutor sets the callback for executing pipelines when triggers fire.
+func (o *Orchestrator) SetExecutor(executor ExecutionCallback) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.executor = executor
 }
 
 // Start starts all trigger runners.
@@ -56,6 +70,10 @@ func (o *Orchestrator) Start() error {
 		return fmt.Errorf("failed to start database poll runner: %w", err)
 	}
 
+	if err := o.apiPoller.Start(); err != nil {
+		return fmt.Errorf("failed to start API poll runner: %w", err)
+	}
+
 	// Start a goroutine to consume execution queue
 	o.wg.Add(1)
 	go o.processExecutionQueue()
@@ -72,6 +90,7 @@ func (o *Orchestrator) Stop() {
 	o.schedule.Stop()
 	o.fileWatcher.Stop()
 	o.databasePoll.Stop()
+	o.apiPoller.Stop()
 
 	// Wait for processExecutionQueue to finish
 	done := make(chan struct{})
@@ -86,9 +105,21 @@ func (o *Orchestrator) Stop() {
 	}
 }
 
+// Restart stops and restarts all trigger runners.
+// This is used when triggers are reloaded from the file.
+func (o *Orchestrator) Restart() error {
+	o.Stop()
+
+	// Create a new context for the runners
+	o.mu.Lock()
+	o.ctx, o.cancel = context.WithCancel(context.Background())
+	o.mu.Unlock()
+
+	return o.Start()
+}
+
 // processExecutionQueue processes trigger executions from the queue.
-// This is a placeholder that records executions; the actual engine integration
-// will be responsible for executing pipelines.
+// It starts pipelines via the registered executor and records the execution.
 func (o *Orchestrator) processExecutionQueue() {
 	defer o.wg.Done()
 
@@ -103,8 +134,18 @@ func (o *Orchestrator) processExecutionQueue() {
 			}
 
 			if exec != nil {
-				// Record execution completion
-				o.manager.RecordExecution(exec)
+				// Execute the pipeline if executor is set
+				o.mu.RLock()
+				executor := o.executor
+				o.mu.RUnlock()
+
+				if executor != nil {
+					// Execute pipeline in background to avoid blocking the queue processor
+					go executor(exec)
+				} else {
+					// If no executor is set, just record the execution as completed
+					o.manager.RecordExecution(exec)
+				}
 			}
 		}
 	}
@@ -131,6 +172,13 @@ func (o *Orchestrator) GetDatabasePollRunner() *DatabasePollRunner {
 	return o.databasePoll
 }
 
+// GetAPIPollerRunner returns the API poll runner.
+func (o *Orchestrator) GetAPIPollerRunner() *APIPollerRunner {
+	o.mu.RLock()
+	defer o.mu.RUnlock()
+	return o.apiPoller
+}
+
 // Status returns the status of all runners.
 func (o *Orchestrator) Status() map[string]interface{} {
 	o.mu.RLock()
@@ -140,6 +188,7 @@ func (o *Orchestrator) Status() map[string]interface{} {
 		"schedule":        "running",
 		"file_watcher":    "running",
 		"database_poll":   "running",
+		"api_poll":        "running",
 		"total_triggers":  len(o.manager.GetTriggers()),
 		"active_triggers": o.countActiveTriggers(),
 	}

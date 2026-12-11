@@ -24,7 +24,7 @@ entry: implementer
 
 agents:
   - id: implementer
-    runtime: codex
+    runtime: copilot
     description: Proposes a change for the request.
     prompt: |
       Propose a small, complete code change for the request. Show the diff and

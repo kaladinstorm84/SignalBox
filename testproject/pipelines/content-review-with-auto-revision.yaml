@@ -38,7 +38,7 @@ schemas:
 templates:
   - id: reviewer
     type: standard
-    runtime: codex
+    runtime: copilot
     retry: {count: 1, backoff: 1s}
     context: {strategy: own, window: 1}
     include_memory: true

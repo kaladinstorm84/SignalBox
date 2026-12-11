@@ -30,11 +30,11 @@ func NewScheduleRunner(manager *Manager) (*ScheduleRunner, error) {
 	}
 
 	runner := &ScheduleRunner{
-		manager:   manager,
-		cron:      cron.New(cron.WithLocation(loc)),
-		entries:   make(map[string]cron.EntryID),
-		timezone:  loc,
-		done:      make(chan struct{}),
+		manager:  manager,
+		cron:     cron.New(cron.WithLocation(loc)),
+		entries:  make(map[string]cron.EntryID),
+		timezone: loc,
+		done:     make(chan struct{}),
 	}
 
 	runner.ctx, runner.cancel = context.WithCancel(context.Background())
@@ -87,12 +87,12 @@ func (sr *ScheduleRunner) Start() error {
 	}
 
 	sr.cron.Start()
-	
+
 	// Update next execution times now that cron has started
 	for triggerID := range sr.entries {
 		sr.updateNextExecution(triggerID)
 	}
-	
+
 	return nil
 }
 
@@ -113,7 +113,7 @@ func (sr *ScheduleRunner) fireTrigger(triggerID string) {
 		return
 	}
 
-	if trigger.Status == StatusInactive {
+	if trigger.Status == StatusInactive || !trigger.IsEnabled() {
 		return
 	}
 
@@ -234,4 +234,11 @@ func (sr *ScheduleRunner) EnableTrigger(triggerID string) error {
 	sr.entries[triggerID] = entryID
 	sr.updateNextExecution(triggerID)
 	return nil
+}
+
+// TriggerNow immediately triggers the schedule trigger.
+func (sr *ScheduleRunner) TriggerNow(triggerID string) {
+	sr.mu.RLock()
+	defer sr.mu.RUnlock()
+	sr.fireTrigger(triggerID)
 }

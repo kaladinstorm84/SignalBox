@@ -4,6 +4,7 @@ package cli
 import (
 	"bufio"
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
@@ -236,8 +237,33 @@ func cmdServe(args []string) error {
 		return loadProjectPipelines(cfg)
 	}, watcher.New(cfg.StatePath(), eng.Start), cfg.Watchers, cfg.Root)
 
-	// Set the trigger manager on the server
+	// Set the trigger manager and orchestrator on the server
 	srv.SetTriggerManager(tm)
+	srv.SetTriggerOrchestrator(orch)
+
+	// Set executor callback to start pipelines when triggers fire
+	orch.SetExecutor(func(exec *triggers.TriggerExecution) error {
+		trigger := tm.GetTrigger(exec.TriggerID)
+		if trigger == nil {
+			return fmt.Errorf("trigger not found: %s", exec.TriggerID)
+		}
+
+		// Convert input map to JSON string
+		inputJSON := "{}"
+		if exec.Input != nil && len(exec.Input) > 0 {
+			b, err := json.Marshal(exec.Input)
+			if err != nil {
+				return fmt.Errorf("failed to marshal trigger input: %w", err)
+			}
+			inputJSON = string(b)
+		}
+
+		_, err := eng.StartWith(engine.StartOptions{
+			Pipeline: trigger.Pipeline,
+			Input:    inputJSON,
+		})
+		return err
+	})
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()

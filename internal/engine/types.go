@@ -128,7 +128,7 @@ type NodeRun struct {
 	GateReworks    int    `json:"gate_reworks,omitempty"`
 	// GateRevisions counts automatic AI-driven revisions when auto_revise
 	// is enabled. Distinct from GateReworks (human review iterations).
-	GateRevisions   int `json:"gate_revisions,omitempty"`
+	GateRevisions int `json:"gate_revisions,omitempty"`
 	// GateAutoRevisionLimit records the max_revisions limit for auditing.
 	GateAutoRevisionLimit int `json:"gate_auto_revision_limit,omitempty"`
 	// GateEscalation records why an LLM gate routed its result to a human.

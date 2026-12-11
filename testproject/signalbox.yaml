@@ -20,7 +20,7 @@ server:
   host: 127.0.0.1
   port: 8484
 
-generation_runtime: codex
+generation_runtime: copilot
 
 # Runtimes map agent "runtime" names to AI backends.
 # Types: openai (OpenAI-compatible API), codex, claude, copilot (local agent

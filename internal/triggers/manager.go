@@ -8,15 +8,15 @@ import (
 
 // Manager manages triggers: loading, storing, and querying.
 type Manager struct {
-	mu              sync.RWMutex
-	triggers        map[string]*Trigger
-	executions      map[string][]*TriggerExecution // TriggerID -> Executions
-	loader          *Loader
-	evaluator       *Evaluator
-	projectRoot     string
-	triggersFile    string
-	executionQueue  chan *TriggerExecution
-	errorHandler    ErrorHandler
+	mu             sync.RWMutex
+	triggers       map[string]*Trigger
+	executions     map[string][]*TriggerExecution // TriggerID -> Executions
+	loader         *Loader
+	evaluator      *Evaluator
+	projectRoot    string
+	triggersFile   string
+	executionQueue chan *TriggerExecution
+	errorHandler   ErrorHandler
 }
 
 // ErrorHandler is called when a trigger execution fails.
@@ -200,10 +200,6 @@ func (m *Manager) CreateManualExecution(triggerID string, pipelineInput map[stri
 		return nil, fmt.Errorf("trigger not found: %s", triggerID)
 	}
 
-	if trigger.Type != TriggerTypeManual {
-		return nil, fmt.Errorf("trigger is not manual: %s", triggerID)
-	}
-
 	// Evaluate input mapping with the user-provided input
 	input, err := m.EvaluateInputMapping(triggerID, make(map[string]interface{}), pipelineInput)
 	if err != nil {
@@ -222,9 +218,49 @@ func (m *Manager) CreateManualExecution(triggerID string, pipelineInput map[stri
 }
 
 // Close closes the manager and execution queue.
+// Reload reloads triggers from the triggers file.
+func (m *Manager) Reload() error {
+	return m.Load()
+}
+
 func (m *Manager) Close() error {
 	close(m.executionQueue)
 	return nil
+}
+
+// SetTriggerEnabled enables or disables a trigger and persists to triggers.yaml.
+func (m *Manager) SetTriggerEnabled(triggerID string, enabled bool) error {
+	m.mu.Lock()
+	trigger := m.triggers[triggerID]
+	if trigger == nil {
+		m.mu.Unlock()
+		return fmt.Errorf("trigger not found: %s", triggerID)
+	}
+
+	trigger.Enabled = &enabled
+	trigger.UpdatedAt = time.Now()
+
+	// Save to file
+	if err := m.loader.Save(m.triggers); err != nil {
+		m.mu.Unlock()
+		return fmt.Errorf("failed to save trigger: %w", err)
+	}
+
+	m.mu.Unlock()
+	return nil
+}
+
+// GetTriggerEnabled returns whether a trigger is enabled.
+func (m *Manager) GetTriggerEnabled(triggerID string) (bool, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	trigger := m.triggers[triggerID]
+	if trigger == nil {
+		return false, fmt.Errorf("trigger not found: %s", triggerID)
+	}
+
+	return trigger.IsEnabled(), nil
 }
 
 // generateExecutionID generates a unique execution ID.

@@ -9,7 +9,7 @@ entry: explorer
 
 agents:
   - id: explorer
-    runtime: codex
+    runtime: copilot
     description: Maps the project using the files MCP server (all allowed tools).
     mcp:
       - files
@@ -21,7 +21,7 @@ agents:
 
   - id: reviewer
     type: llm_gate
-    runtime: codex
+    runtime: copilot
     description: Spot-checks the map, limited to reading individual files.
     mcp:
       - server: files
@@ -34,7 +34,7 @@ agents:
     handoff: [summariser]
 
   - id: summariser
-    runtime: codex
+    runtime: copilot
     description: Writes the final summary from the checked map (no MCP tools).
     prompt: |
       Turn the checked project map into a five-bullet orientation guide for a

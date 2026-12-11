@@ -29,7 +29,7 @@ entry: researcher
 
 agents:
   - id: researcher
-    runtime: codex
+    runtime: copilot
     description: Gathers ${{ params.depth }} key points about ${{ params.topic }}.
     prompt: |
       Research ${{ params.topic }}. Using the run input as extra context, list
@@ -38,7 +38,7 @@ agents:
     handoff: [writer]
 
   - id: writer
-    runtime: codex
+    runtime: copilot
     model: ${{ params.writer_model }}
     description: Writes the briefing for ${{ params.audience }}.
     prompt: |
@@ -49,7 +49,7 @@ agents:
 
   - id: editor
     type: llm_gate
-    runtime: codex
+    runtime: copilot
     description: Checks the briefing suits ${{ params.audience }} before it is published.
     prompt: |
       Approve the briefing only if it is written for ${{ params.audience }},

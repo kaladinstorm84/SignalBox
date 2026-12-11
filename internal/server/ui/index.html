@@ -895,7 +895,7 @@ async function showExecutions() {
         <td class="muted">${esc(x.input)}</td>
         <td class="muted">${fmtTime(x.created_at)}</td>
         <td class="actions" onclick="event.stopPropagation()">
-          ${x.parent ? '' : `<button class="secondary sm" onclick="rerunExec('${esc(x.id)}', this)">Rerun</button>`}${isTerminal(x.status) ? `<button class="danger sm" onclick="deleteExec('${esc(x.id)}', this)">Delete</button>` : ''}</td>
+          ${'running,pending,waiting_inputs,waiting_approval,waiting_manual_edit,waiting_retry'.split(',').includes(x.status) ? `<button class="danger sm" onclick="cancelExec('${esc(x.id)}', event)">Cancel</button>` : ''}${x.parent ? '' : `<button class="secondary sm" onclick="rerunExec('${esc(x.id)}', this)">Rerun</button>`}${isTerminal(x.status) ? `<button class="danger sm" onclick="deleteExec('${esc(x.id)}', this)">Delete</button>` : ''}</td>
       </tr>`).join('');
     $main.innerHTML = `
       <div class="topline"><div><h2>Executions</h2><div class="page-sub">Every pipeline run, newest first.</div></div>
@@ -1403,11 +1403,6 @@ async function submitManualEdit(execId, runId, button) {
   } catch (e) { toast('Error: ' + e.message); if (button) button.disabled = false; }
 }
 
-async function cancelExec(id) {
-  try { await api(`/executions/${encodeURIComponent(id)}/cancel`, {method: 'POST'}); toast('Canceled'); }
-  catch (e) { toast('Error: ' + e.message); }
-}
-
 async function rerunExec(id, button) {
   if (button) button.disabled = true;
   try {
@@ -1426,6 +1421,16 @@ async function deleteExec(id, button) {
     if (location.hash === '#/executions') route();
     else location.hash = '#/executions';
   } catch (e) { toast('Error: ' + e.message); if (button) button.disabled = false; }
+}
+
+async function cancelExec(id, event) {
+  if (event) event.stopPropagation();
+  if (!confirm(`Cancel execution ${id}?`)) return;
+  try {
+    await api(`/executions/${encodeURIComponent(id)}/cancel`, {method: 'POST'});
+    toast('Cancelled');
+    if (location.hash === '#/executions') route();
+  } catch (e) { toast('Error: ' + e.message); }
 }
 
 // --- pipeline track diagram ---
@@ -2057,11 +2062,12 @@ async function showTriggers() {
   const triggers = triggersData.triggers || [];
   
   if (triggers.length === 0) {
-    $main.innerHTML = '<h2>Triggers</h2><div class="card muted">No triggers configured. Configure triggers in <code>schedule.yaml</code> in your project directory.</div>';
+    $main.innerHTML = '<h2>Triggers</h2><div class="topline"><button class="secondary sm" id="reload-triggers-btn">Reload</button></div><div class="card muted">No triggers configured. Configure triggers in <code>triggers.yaml</code> in your project directory.</div>';
+    document.getElementById('reload-triggers-btn').addEventListener('click', reloadTriggers);
     return;
   }
   
-  const html = ['<h2>Triggers</h2>'];
+  const html = ['<div class="topline"><h2>Triggers</h2><button class="secondary sm" id="reload-triggers-btn">Reload</button></div>'];
   
   triggers.forEach((t, i) => {
     const statusClass = t.status === 'active' ? 'status-active' : t.status === 'error' ? 'status-error' : 'status-inactive';
@@ -2104,15 +2110,16 @@ async function showTriggers() {
     html.push(`<div class="card">
       <div class="topline">
         <div>
-          <div><b>${esc(t.id)}</b> <span class="pill ${statusClass}">${statusLabel}</span></div>
+          <div><b>${esc(t.id)}</b> <span class="pill ${statusClass}">${statusLabel}</span> ${t.enabled ? '<span class="pill" style="color: var(--ok);">● Enabled</span>' : '<span class="pill" style="color: var(--muted);">○ Disabled</span>'}</div>
           <div class="muted">Pipeline: <code>${esc(t.pipeline)}</code></div>
           <div class="muted">Type: ${typeLabel}</div>
           ${configInfo}
           ${execInfo}
         </div>
-        <div>
+        <div class="pipeline-actions">
           <button class="secondary sm" data-trigger-exec="${i}" type="button">Execute</button>
           <button class="secondary sm" data-trigger-history="${i}" type="button">History</button>
+          <button class="secondary sm" data-trigger-toggle="${i}" type="button">${t.enabled ? 'Disable' : 'Enable'}</button>
         </div>
       </div>
     </div>`);
@@ -2142,6 +2149,35 @@ async function showTriggers() {
       showTriggerHistory(trigger.id);
     });
   });
+  
+  // Add event listeners for enable/disable toggle buttons
+  document.querySelectorAll('[data-trigger-toggle]').forEach((btn, i) => {
+    btn.addEventListener('click', async () => {
+      const trigger = triggers[i];
+      const action = trigger.enabled ? 'disable' : 'enable';
+      try {
+        await api('/triggers/' + encodeURIComponent(trigger.id) + '/' + action, {method: 'POST', body: JSON.stringify({})});
+        showTriggers(); // Refresh the triggers list
+      } catch (err) {
+        alert('Error: ' + err.message);
+      }
+    });
+  });
+  
+  // Add event listener for reload button
+  const reloadBtn = document.getElementById('reload-triggers-btn');
+  if (reloadBtn) {
+    reloadBtn.addEventListener('click', reloadTriggers);
+  }
+}
+
+async function reloadTriggers() {
+  try {
+    await api('/triggers/reload', {method: 'POST', body: JSON.stringify({})});
+    showTriggers();
+  } catch (err) {
+    alert('Error reloading triggers: ' + err.message);
+  }
 }
 
 async function showTriggerHistory(triggerId) {

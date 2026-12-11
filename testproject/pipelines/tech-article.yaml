@@ -24,7 +24,7 @@ entry: research
 agents:
   - id: research
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Builds a source-aware research brief for the article.
     prompt: |
       Research the technical topic: ${{ params.topic }}
@@ -46,7 +46,7 @@ agents:
 
   - id: outline
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Shapes the research into a reader-focused article outline.
     prompt: |
       Create a detailed outline for a technical article about
@@ -65,7 +65,7 @@ agents:
 
   - id: writer
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Writes the first complete article draft.
     prompt: |
       Write a complete Markdown technical article using the outline and
@@ -86,7 +86,7 @@ agents:
 
   - id: editor
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Reviews the draft for clarity, structure, and technical gaps.
     prompt: |
       Review the article draft in the input for the intended audience,
@@ -102,7 +102,7 @@ agents:
   - id: reviser
     type: standard
     additional-input: [writer]
-    runtime: codex
+    runtime: copilot
     description: Applies review feedback and produces the final article draft.
     context: {strategy: own, window: 1}
     format: true
@@ -123,7 +123,7 @@ agents:
 
   - id: accuracy_check
     type: llm_gate
-    runtime: codex
+    runtime: copilot
     description: Checks the final article for unsupported or misleading claims.
     max_reworks: 2
     additional-input: [research]

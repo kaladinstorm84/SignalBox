@@ -8,7 +8,7 @@ entry: intake
 agents:
   - id: intake
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Summarises the incident report for the responders.
     prompt: |
       Summarise the incident report: symptoms, impact, start time, and what
@@ -33,7 +33,7 @@ agents:
 
   - id: incident_commander
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Runs the room and decides the response plan.
     prompt: |
       You are the incident commander. Set the agenda for each round, ask the
@@ -43,7 +43,7 @@ agents:
 
   - id: sre
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Diagnoses the technical cause and proposes mitigations.
     prompt: |
       You are the on-call SRE. Propose likely causes, the checks that would
@@ -51,7 +51,7 @@ agents:
 
   - id: comms_lead
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Handles stakeholder and customer communication.
     prompt: |
       You are the communications lead. Draft the customer status update and
@@ -59,7 +59,7 @@ agents:
 
   - id: postmortem
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Drafts the postmortem skeleton from the agreed plan.
     prompt: |
       Draft a postmortem skeleton from the agreed incident plan: timeline,

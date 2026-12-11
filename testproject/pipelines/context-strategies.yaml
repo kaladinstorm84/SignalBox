@@ -9,7 +9,7 @@ entry: brief
 agents:
   - id: brief
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Turns the request into a short research brief. No context block, so the input is unchanged.
     prompt: |
       Rewrite the user's request as a short research brief: the question, the
@@ -37,7 +37,7 @@ agents:
 
   - id: analyst
     type: standard
-    runtime: codex
+    runtime: copilot
     description: >-
       Receives the research notes as input; recent (window 1) adds the brief,
       because the research notes it already receives are skipped.
@@ -52,7 +52,7 @@ agents:
 
   - id: writer
     type: standard
-    runtime: codex
+    runtime: copilot
     description: >-
       Drafts the article from the analysis. own context shows the writer its
       earlier rejected drafts when the editor sends work back.
@@ -68,7 +68,7 @@ agents:
 
   - id: editor
     type: llm_gate
-    runtime: codex
+    runtime: copilot
     description: >-
       Judges the draft against everything produced so far: all context, capped
       at 12,000 characters (oldest outputs are dropped first).
@@ -87,7 +87,7 @@ agents:
 
   - id: publish
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Formats the approved article for publication. No context.
     format: true
     prompt: |

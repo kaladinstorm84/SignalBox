@@ -14,12 +14,12 @@ entry: jira_intake
 
 templates:
   - id: codex_agent
-    runtime: codex
+    runtime: copilot
     retry: {count: 2, backoff: 2s}
 
   - id: codex_gate
     type: llm_gate
-    runtime: codex
+    runtime: copilot
     retry: {count: 2, backoff: 2s}
 
 agents:

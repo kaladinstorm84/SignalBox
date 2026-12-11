@@ -1038,6 +1038,7 @@ const triggersTemplate = `# SignalBox Triggers Configuration
 # - Schedules (cron expressions)
 # - File system changes (watch directories)
 # - Database polling (new records)
+# - API polling (HTTP endpoint responses)
 #
 # See: https://github.com/kaladinstorm84/SignalBox/tree/main/internal/triggers
 
@@ -1070,8 +1071,26 @@ triggers:
     database: "./data/app.db"
     query: "SELECT id, value FROM items LIMIT 10"
     poll_interval: 60  # Check every 60 seconds
+    condition: "value > 100"  # Only trigger if value exceeds 100
     input_mapping:
       item_id: "{{ trigger.id }}"
       item_value: "{{ trigger.value }}"
+      timestamp: "{{ now }}"
+
+  # Example 4: API Polling
+  - id: api-execution-monitor
+    type: api_poll
+    pipeline: default
+    url: "http://localhost:8080/api/executions"
+    method: "GET"
+    poll_interval: 30  # Check every 30 seconds
+    json_path: "executions"  # Path to array in response
+    success_code: 200
+    timeout: 10
+    condition: "status != 'completed'"  # Only trigger if status is not completed
+    input_mapping:
+      execution_id: "{{ trigger.id }}"
+      pipeline_name: "{{ trigger.pipeline }}"
+      status: "{{ trigger.status }}"
       timestamp: "{{ now }}"
 `

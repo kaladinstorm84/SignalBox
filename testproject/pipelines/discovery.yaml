@@ -74,7 +74,7 @@ agents:
 
   - id: publish
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Produces a concise final discovery report.
     prompt: |
       Turn the approved discovery findings into a concise, readable report.
@@ -83,7 +83,7 @@ agents:
 
   - id: needs_revision
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Summarizes the review feedback for a follow-up discovery run.
     prompt: |
       Explain briefly what needs revision before this discovery can be used.

@@ -9,7 +9,7 @@ entry: brief
 agents:
   - id: brief
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Turns the request into a short design proposal to review.
     prompt: |
       Turn the user's request into a concise design proposal for review:
@@ -48,7 +48,7 @@ agents:
 
   - id: architect
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Owns the technical shape of the design.
     prompt: |
       You are the architect in a design review. Challenge unclear component
@@ -57,7 +57,7 @@ agents:
 
   - id: security_reviewer
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Looks for security weaknesses and missing controls.
     prompt: |
       You are the security reviewer in a design review. Identify the most
@@ -66,7 +66,7 @@ agents:
 
   - id: delivery_lead
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Keeps the review practical and writes the final summary.
     prompt: |
       You are the delivery lead in a design review. Keep the scope realistic,
@@ -81,7 +81,7 @@ agents:
 
   - id: write_up
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Produces the final design record.
     prompt: |
       Write a short design record (context, decision, consequences) from the
@@ -89,7 +89,7 @@ agents:
 
   - id: escalate
     type: standard
-    runtime: codex
+    runtime: copilot
     description: Explains why the review could not agree.
     prompt: |
       The design review ran out of rounds without agreement. From the session

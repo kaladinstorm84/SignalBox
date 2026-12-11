@@ -44,6 +44,7 @@ type Server struct {
 	projectRoot    string
 	settingsMu     sync.Mutex
 	triggerManager *triggers.Manager
+	triggerOrch    *triggers.Orchestrator
 }
 
 // New creates a server for the given engine, pipeline loader, and watchers.
@@ -58,6 +59,11 @@ func New(eng *engine.Engine, project string, loadPipelines func() (map[string]*p
 // SetTriggerManager sets the trigger manager for the server.
 func (s *Server) SetTriggerManager(tm *triggers.Manager) {
 	s.triggerManager = tm
+}
+
+// SetTriggerOrchestrator sets the trigger orchestrator for the server.
+func (s *Server) SetTriggerOrchestrator(orch *triggers.Orchestrator) {
+	s.triggerOrch = orch
 }
 
 // refreshPipelines replaces definitions only after the loader accepts the
@@ -127,6 +133,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/triggers/{id}", s.handleGetTrigger)
 	mux.HandleFunc("GET /api/triggers/{id}/executions", s.handleGetTriggerExecutions)
 	mux.HandleFunc("POST /api/triggers/{id}/execute", s.handleExecuteTrigger)
+	mux.HandleFunc("POST /api/triggers/{id}/enable", s.handleEnableTrigger)
+	mux.HandleFunc("POST /api/triggers/{id}/disable", s.handleDisableTrigger)
+	mux.HandleFunc("POST /api/triggers/reload", s.handleReloadTriggers)
 
 	return logMiddleware(mux)
 }
@@ -843,6 +852,7 @@ func (s *Server) handleGetTriggers(w http.ResponseWriter, r *http.Request) {
 			"type":     trigger.Type,
 			"pipeline": trigger.Pipeline,
 			"status":   trigger.Status,
+			"enabled":  trigger.IsEnabled(),
 		}
 
 		// Add type-specific config
@@ -854,6 +864,8 @@ func (s *Server) handleGetTriggers(w http.ResponseWriter, r *http.Request) {
 				config["config_type"] = "file_watcher"
 			case "database_poll":
 				config["config_type"] = "database_poll"
+			case "api_poll":
+				config["config_type"] = "api_poll"
 			}
 		}
 
@@ -905,6 +917,8 @@ func (s *Server) handleGetTrigger(w http.ResponseWriter, r *http.Request) {
 			config["config_type"] = "file_watcher"
 		case "database_poll":
 			config["config_type"] = "database_poll"
+		case "api_poll":
+			config["config_type"] = "api_poll"
 		}
 	}
 
@@ -980,5 +994,89 @@ func (s *Server) handleExecuteTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// For non-manual triggers, also trigger the runner to execute immediately
+	if trigger.Type != "manual" && s.triggerOrch != nil {
+		switch trigger.Type {
+		case "schedule":
+			if sr := s.triggerOrch.GetScheduleRunner(); sr != nil {
+				sr.TriggerNow(id)
+			}
+		case "watch_directory":
+			if fwr := s.triggerOrch.GetFileWatcherRunner(); fwr != nil {
+				fwr.TriggerNow(id)
+			}
+		case "database_poll":
+			if dpr := s.triggerOrch.GetDatabasePollRunner(); dpr != nil {
+				dpr.TriggerNow(id)
+			}
+		case "api_poll":
+			if apr := s.triggerOrch.GetAPIPollerRunner(); apr != nil {
+				apr.TriggerNow(id)
+			}
+		}
+	}
+
 	writeJSON(w, http.StatusAccepted, exec)
+}
+
+func (s *Server) handleReloadTriggers(w http.ResponseWriter, r *http.Request) {
+	if s.triggerManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("trigger system not initialized"))
+		return
+	}
+
+	if err := s.triggerManager.Reload(); err != nil {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("failed to reload triggers: %w", err))
+		return
+	}
+
+	// Restart the orchestrator to pick up the reloaded triggers
+	if s.triggerOrch != nil {
+		if err := s.triggerOrch.Restart(); err != nil {
+			writeErr(w, http.StatusInternalServerError, fmt.Errorf("failed to restart trigger orchestrator: %w", err))
+			return
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status": "triggers reloaded",
+	})
+}
+
+func (s *Server) handleEnableTrigger(w http.ResponseWriter, r *http.Request) {
+	if s.triggerManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("trigger system not initialized"))
+		return
+	}
+
+	id := r.PathValue("id")
+	if err := s.triggerManager.SetTriggerEnabled(id, true); err != nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("failed to enable trigger: %w", err))
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"id":      id,
+		"enabled": true,
+		"status":  "enabled",
+	})
+}
+
+func (s *Server) handleDisableTrigger(w http.ResponseWriter, r *http.Request) {
+	if s.triggerManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("trigger system not initialized"))
+		return
+	}
+
+	id := r.PathValue("id")
+	if err := s.triggerManager.SetTriggerEnabled(id, false); err != nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("failed to disable trigger: %w", err))
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"id":      id,
+		"enabled": false,
+		"status":  "disabled",
+	})
 }

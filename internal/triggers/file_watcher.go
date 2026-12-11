@@ -11,11 +11,11 @@ import (
 
 // FileWatcherRunner manages file watcher triggers.
 type FileWatcherRunner struct {
-	mu      sync.RWMutex
-	manager *Manager
+	mu       sync.RWMutex
+	manager  *Manager
 	watchers map[string]*fileWatcher // TriggerID -> Watcher
-	ctx     context.Context
-	cancel  context.CancelFunc
+	ctx      context.Context
+	cancel   context.CancelFunc
 }
 
 // fileWatcher tracks a directory for file changes.
@@ -156,7 +156,7 @@ func (fwr *FileWatcherRunner) fireFileWatcher(watcher *fileWatcher, fullPath, fi
 		return
 	}
 
-	if trigger.Status == StatusInactive {
+	if trigger.Status == StatusInactive || !trigger.IsEnabled() {
 		return
 	}
 
@@ -242,6 +242,19 @@ func (fwr *FileWatcherRunner) RemoveWatcher(triggerID string) {
 		close(watcher.done)
 		delete(fwr.watchers, triggerID)
 	}
+}
+
+// TriggerNow immediately triggers a poll for the given trigger.
+func (fwr *FileWatcherRunner) TriggerNow(triggerID string) {
+	fwr.mu.RLock()
+	watcher, exists := fwr.watchers[triggerID]
+	fwr.mu.RUnlock()
+
+	if !exists {
+		return
+	}
+
+	fwr.checkDirectory(watcher)
 }
 
 // moveFile moves a file from src to dest.

@@ -9,7 +9,7 @@ entry: jql_author
 
 templates:
   - id: codex_agent
-    runtime: codex
+    runtime: copilot
     retry: {count: 2, backoff: 2s}
 
 agents:
