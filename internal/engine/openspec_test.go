@@ -118,13 +118,13 @@ func TestOpenSpecExamplePlansReworksApprovesAndImplements(t *testing.T) {
 			spec.Args = append([]string{"-test.run=^TestOpenSpecCommandProcess$", "--"}, spec.Args...)
 		}
 	}
-	registry, err := runtime.NewRegistry(map[string]config.RuntimeConfig{"codex": {Type: "mock"}})
+	registry, err := runtime.NewRegistry(map[string]config.RuntimeConfig{"copilot": {Type: "mock"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var mu sync.Mutex
 	calls := map[string]int{}
-	registry.Register(&runtime.Mock{RuntimeName: "codex", Handler: func(_ context.Context, req runtime.Request) (string, error) {
+	registry.Register(&runtime.Mock{RuntimeName: "copilot", Handler: func(_ context.Context, req runtime.Request) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
 		artifact := ""

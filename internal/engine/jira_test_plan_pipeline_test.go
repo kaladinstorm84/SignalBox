@@ -92,7 +92,7 @@ func (h *planHarness) start(t *testing.T, p *pipeline.Pipeline, root, input stri
 	if err != nil {
 		t.Fatal(err)
 	}
-	registry.Register(&runtime.Mock{RuntimeName: "codex", Handler: func(_ context.Context, req runtime.Request) (string, error) {
+	registry.Register(&runtime.Mock{RuntimeName: "copilot", Handler: func(_ context.Context, req runtime.Request) (string, error) {
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		for node, phrase := range planPrompts {
