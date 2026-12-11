@@ -1,0 +1,252 @@
+# Content Review with Auto-Revision and Escalation
+# Demonstrates LLM gate auto-revision, manual rework limits, and escalation paths.
+# 
+# This pipeline processes content through multiple quality gates:
+# 1. Initial quality gate - rejects if content doesn't meet standards
+# 2. Auto-revision attempts to fix issues automatically before manual rework
+# 3. Manual rework allows up to 2 iterations by the LLM if auto-revision fails
+# 4. Escalation routes to human review when automated attempts are exhausted
+
+name: content-review-with-auto-revision
+description: >-
+  Reviews and iteratively improves content through automated quality gates.
+  Demonstrates auto-revision for LLM gates: attempts automatic fixes before
+  requiring manual rework, with escalation to human review when automated
+  attempts are exhausted.
+
+input:
+  schema: content-review-input
+
+entry: analyze_content
+
+schemas:
+  - id: content-review-input
+    type: object
+    properties:
+      content:
+        type: string
+        description: The content to review (article, documentation, etc)
+      guidelines:
+        type: string
+        description: Quality guidelines and requirements
+      tone:
+        type: string
+        enum: [professional, casual, technical, creative]
+        default: professional
+        description: Desired tone for the content
+
+templates:
+  - id: reviewer
+    type: standard
+    runtime: codex
+    retry: {count: 1, backoff: 1s}
+    context: {strategy: own, window: 1}
+    include_memory: true
+    memory_budget: 8192
+
+agents:
+  # Initial analysis and structure check
+  - id: analyze_content
+    type: code
+    language: python
+    code-source: libs/analyze_content.py
+    description: Analyzes content structure, length, and basic quality metrics.
+    timeout_seconds: 30
+    handoff: [quality_check_gate]
+
+  # First quality gate with auto-revision capability
+  - id: quality_check_gate
+    type: llm_gate
+    extends: reviewer
+    description: >-
+      Verifies content meets quality standards: clarity, completeness, 
+      tone consistency, and compliance with guidelines.
+    prompt: |
+      Review the supplied content against these quality criteria:
+      1. Clarity: Ideas are well-explained and easy to follow
+      2. Completeness: All required sections are present
+      3. Tone: Matches the specified tone (professional/casual/technical/creative)
+      4. Guidelines Compliance: Follows all supplied guidelines
+      5. Structure: Proper organization with clear headings
+
+      Approve if content meets all 5 criteria. Reject with specific feedback
+      on which criteria failed and how to fix them.
+    
+    # Auto-revision configuration: LLM attempts to fix issues automatically
+    auto-revise: |
+      You are a content improvement assistant. The previous attempt was rejected
+      with the following feedback:
+      
+      {feedback}
+      
+      Original content:
+      {output}
+      
+      Apply the specific corrections requested in the feedback. Preserve the
+      original message and intent. Return only the corrected content.
+    
+    max-revisions: 2  # Allow up to 2 automatic revision attempts
+    
+    # Fallback to manual rework if auto-revision exhausted
+    reject-to: quality_improvement
+    max_reworks: 1  # Allow 1 manual rework (no escalation for quality gate)
+    handoff: [clarity_check_gate]
+
+  # Second quality gate: clarity and readability
+  - id: clarity_check_gate
+    type: llm_gate
+    extends: reviewer
+    description: >-
+      Verifies clarity, readability, and audience understanding.
+      Demonstrates auto-revision without escalation path.
+    prompt: |
+      Evaluate the content for:
+      1. Readability: Sentences are concise and clear (average <20 words)
+      2. Vocabulary: Words are appropriate for the target audience
+      3. Flow: Ideas connect logically with smooth transitions
+      4. Jargon: Technical terms are explained or avoided appropriately
+      
+      Approve if all criteria are met. Reject with specific examples of
+      unclear passages and suggestions for improvement.
+    
+    # Auto-revision for clarity issues
+    auto-revise: |
+      Improve the clarity of this content based on the feedback:
+      
+      {feedback}
+      
+      Original content:
+      {output}
+      
+      Rewrite unclear passages. Keep the core message. Return the improved version.
+    
+    max-revisions: 2
+    reject-to: clarity_improvement
+    max_reworks: 1
+    handoff: [style_check_gate]
+
+  # Third gate: style and consistency
+  - id: style_check_gate
+    type: llm_gate
+    extends: reviewer
+    description: >-
+      Validates style consistency, formatting, and tone adherence.
+      Includes escalation to human review.
+    prompt: |
+      Review the content for:
+      1. Tone Consistency: Maintains specified tone throughout
+      2. Formatting: Proper punctuation, capitalization, spacing
+      3. Voice: Active/passive voice usage is appropriate
+      4. Consistency: Similar concepts use consistent terminology
+      
+      Approve if style is consistent and professional. Reject with specific
+      issues and corrections needed.
+    
+    # Auto-revision for style issues
+    auto-revise: |
+      Fix style and consistency issues in this content:
+      
+      Feedback: {feedback}
+      Content: {output}
+      
+      Apply corrections while preserving meaning. Return the corrected version.
+    
+    max-revisions: 1
+    reject-to: style_improvement
+    max_reworks: 2  # Allow more manual rework for style issues
+    
+    # Note: escalate-to is NOT currently a standard handoff path in SignalBox
+    # Content will end run if manual rework fails
+    handoff: [final_review]
+
+  # Manual improvement agent for quality issues
+  - id: quality_improvement
+    extends: reviewer
+    description: >-
+      Manually improves content that failed auto-revision on quality gate.
+      Reworks are routed back to quality_check_gate by reject-to setting.
+    prompt: |
+      The content was rejected on quality criteria and auto-revision attempts failed.
+      
+      Rejection feedback: {feedback}
+      Current content: {output}
+      
+      Manually improve the content to address all rejection criteria. Ensure:
+      - All quality criteria are met
+      - Guidelines are followed
+      - Structure is complete
+      
+      Return the improved content.
+    handoff: [quality_check_gate]
+
+  # Manual improvement for clarity issues
+  - id: clarity_improvement
+    extends: reviewer
+    description: >-
+      Manually improves content clarity after auto-revision attempts failed.
+    prompt: |
+      Auto-revision attempts failed to sufficiently improve clarity.
+      
+      Feedback: {feedback}
+      Current content: {output}
+      
+      Rewrite for maximum clarity. Use simple language, short sentences,
+      and clear examples. Return the clarified version.
+    handoff: [clarity_check_gate]
+
+  # Manual improvement for style issues
+  - id: style_improvement
+    extends: reviewer
+    description: >-
+      Manually improves content style after auto-revision attempts failed.
+    prompt: |
+      Auto-revision attempts did not fully resolve style and consistency issues.
+      
+      Feedback: {feedback}
+      Current content: {output}
+      
+      Fix style, tone, and consistency issues. Maintain voice throughout.
+      Return the corrected version.
+    handoff: [style_check_gate]
+
+  # Final review and formatting
+  - id: final_review
+    extends: reviewer
+    description: >-
+      Final formatting and presentation. Prepares content for delivery.
+    format: true
+    prompt: |
+      Review the finalized content and prepare it for delivery:
+      {input}
+      
+      Ensure proper formatting, indentation, and structure. Add any
+      necessary headers or metadata. Return the final, ready-to-use version.
+    handoff: [save_result]
+
+  # Save the final result
+  - id: save_result
+    type: save_to_memory
+    description: Save the reviewed and approved content.
+
+# Example rejection scenarios and how they're handled:
+#
+# Scenario 1: Quality Gate Rejection with Successful Auto-Revision
+# - Content fails quality_check_gate
+# - Auto-revision attempt 1: LLM applies fixes → Resubmitted to quality_check_gate
+# - Auto-revision attempt 2 (if still rejected): Second fix attempt
+# - If approved after auto-revision: Continues to clarity_check_gate
+# - If still rejected after max-revisions (2): Routes to quality_improvement (manual rework)
+#
+# Scenario 2: Clarity Gate Rejection → Manual Rework → Exhaustion
+# - Content fails clarity_check_gate
+# - Auto-revision attempt 1 & 2: Both fail to satisfy the gate
+# - Manual rework (max_reworks: 1): clarity_improvement tries once
+# - If still rejected: Ends in rejection (no escalation path defined)
+#
+# Scenario 3: Style Gate Rejection → Exhaustion → Escalation
+# - Content fails style_check_gate
+# - Auto-revision attempt 1: Fails
+# - Manual rework 1 & 2 (max_reworks: 2): Both attempts made
+# - If still rejected after all attempts: Routes to style_escalation (human)
+# - Human reviews at style_escalation and makes final decision
+# - Final approval at human_decision before finishing

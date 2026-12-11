@@ -1031,3 +1031,47 @@ Referenced child pipelines are not bundled; install them separately.
 Inspect packages before installing or executing them; hashes establish
 integrity, not trust. Registry operations do not execute plugin code.
 `
+
+const triggersTemplate = `# SignalBox Triggers Configuration
+#
+# Triggers allow you to automatically execute pipelines based on:
+# - Schedules (cron expressions)
+# - File system changes (watch directories)
+# - Database polling (new records)
+#
+# See: https://github.com/kaladinstorm84/SignalBox/tree/main/internal/triggers
+
+triggers:
+  # Example 1: Daily Report Generation (Schedule)
+  - id: daily-report
+    type: schedule
+    pipeline: default
+    cron: "0 9 * * *"  # Every day at 9:00 AM
+    timezone: "UTC"
+    input_mapping:
+      date: "{{ now }}"
+      report_type: "daily"
+
+  # Example 2: Process New Files (File Watcher)
+  - id: file-processor
+    type: watch_directory
+    pipeline: default
+    directory: "./data/uploads"
+    pattern: "*.pdf"
+    poll_interval: 30  # Check every 30 seconds
+    input_mapping:
+      filename: "{{ trigger.path }}"
+      timestamp: "{{ now }}"
+
+  # Example 3: Database Polling
+  - id: data-poller
+    type: database_poll
+    pipeline: default
+    database: "./data/app.db"
+    query: "SELECT id, value FROM items LIMIT 10"
+    poll_interval: 60  # Check every 60 seconds
+    input_mapping:
+      item_id: "{{ trigger.id }}"
+      item_value: "{{ trigger.value }}"
+      timestamp: "{{ now }}"
+`

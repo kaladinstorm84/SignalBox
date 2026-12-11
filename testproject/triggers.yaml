@@ -1,0 +1,176 @@
+# SignalBox Triggers Configuration
+# 
+# Triggers allow you to automatically execute pipelines based on:
+# - Schedules (cron expressions)
+# - File system changes (watch directories)
+# - Database polling (new records)
+#
+# See: https://github.com/kaladinstorm84/SignalBox/tree/main/internal/triggers
+
+triggers:
+  # Example 1: Daily Report Generation (Schedule)
+  - id: daily-report
+    type: schedule
+    pipeline: example-pipeline
+    cron: "0 9 * * *"  # Every day at 9:00 AM
+    timezone: "UTC"
+    input_mapping:
+      date: "{{ now }}"
+      report_type: "daily"
+
+  # Example 2: Process New PDFs (File Watcher)
+  - id: pdf-processor
+    type: watch_directory
+    pipeline: example-pipeline
+    directory: "./data/uploads"
+    pattern: "*.pdf"
+    poll_interval: 30  # Check every 30 seconds
+    input_mapping:
+      filename: "{{ trigger.path }}"
+      timestamp: "{{ now }}"
+
+  # Example 3: Database Polling (Database Poll)
+  - id: order-processor
+    type: database_poll
+    pipeline: example-pipeline
+    database: "./data/app.db"
+    query: "SELECT id, customer_id, amount FROM orders WHERE processed = false LIMIT 10"
+    poll_interval: 60  # Check every 60 seconds
+    input_mapping:
+      order_id: "{{ trigger.id }}"
+      customer_id: "{{ trigger.customer_id }}"
+      amount: "{{ trigger.amount }}"
+
+  # Example 4: Hourly Task (Schedule)
+  - id: hourly-sync
+    type: schedule
+    pipeline: example-pipeline
+    cron: "0 * * * *"  # Every hour
+    timezone: "America/New_York"
+    input_mapping:
+      sync_id: "{{ uuid }}"
+      timestamp: "{{ now }}"
+
+
+# Template Expressions
+# 
+# Available variables in input_mapping:
+#
+# {{ now }}                    Current timestamp in RFC3339 format
+#                              Example: 2026-12-09T21:08:26Z
+#
+# {{ uuid }}                   Generate a unique identifier
+#                              Example: 123e4567-e89b-12d3-a456-426614174000
+#
+# {{ trigger.field }}          Access trigger event data
+#                              Example: {{ trigger.path }} for file path
+#
+# {{ trigger.nested.field }}   Access nested trigger data
+#                              Example: {{ trigger.metadata.size }}
+#
+# {{ input.user_field }}       Access user-provided input
+#                              Example: {{ input.email }}
+
+
+# Trigger Types
+#
+# 1. Schedule (cron-based execution)
+#    - Runs pipelines on a schedule
+#    - Supports cron expressions
+#    - Requires timezone field
+#    - Shows next execution time in UI
+#
+# 2. File Watcher (directory polling)
+#    - Monitors directory for new/changed files
+#    - Supports glob patterns (e.g., *.pdf, invoice_*)
+#    - Polls at interval specified
+#    - Tracks seen files to avoid duplicates
+#
+# 3. Database Poll (SQL query polling)
+#    - Executes query at regular intervals
+#    - Processes result rows as trigger events
+#    - Supports limiting results per poll
+#    - Optional mark-as-processed workflow
+#
+# 4. Manual (HTTP-triggered)
+#    - Triggered via web UI or API
+#    - Accepts user-provided input
+#    - Useful for testing and on-demand execution
+
+
+# Cron Expression Format
+#
+# Field          Allowed Values
+# ─────────────────────────────
+# Minute         0-59
+# Hour           0-23
+# Day of month   1-31
+# Month          1-12
+# Day of week    0-7 (0 and 7 are Sunday)
+#
+# Common Examples:
+# "0 9 * * *"            9:00 AM every day
+# "0 */4 * * *"          Every 4 hours
+# "30 2 * * 0"           2:30 AM every Sunday
+# "0 0 1 * *"            Midnight on 1st of month
+# "0 9 * * 1-5"          9:00 AM weekdays only
+
+
+# File Watcher Patterns
+#
+# Pattern matching uses Go's filepath.Match syntax:
+# "*.pdf"              All PDF files
+# "*.{csv,xlsx}"       CSV and Excel files
+# "invoice_*"          Files starting with invoice_
+# "data-*.json"        JSON files with data- prefix
+# "**/reports/*.txt"   Text files in reports subdirectory
+
+
+# Management
+#
+# View Triggers:
+#   - Open SignalBox web UI
+#   - Click "Triggers" in left menu
+#   - See status, config, and history
+#
+# Manual Execution:
+#   - Click "Execute" button on trigger card
+#   - Pipeline runs immediately
+#
+# Execution History:
+#   - Click "History" button on trigger card
+#   - See last 20 executions
+#   - View timestamps, duration, errors
+#
+# Configuration:
+#   - Edit this file: triggers.yaml
+#   - Restart SignalBox for changes
+#   - Or use API for dynamic changes
+
+
+# Tips & Best Practices
+#
+# 1. Start with Manual triggers for testing
+#    Set up automation once verified working
+#
+# 2. Use specific timezones
+#    UTC is default but specify your timezone explicitly
+#
+# 3. Keep cron expressions simple
+#    Complex schedules can be hard to understand later
+#
+# 4. Test file patterns before deploying
+#    Verify glob pattern matches expected files
+#
+# 5. Monitor execution history
+#    Watch for errors and performance issues
+#
+# 6. Use meaningful trigger IDs
+#    Use names that describe what they do
+#
+# 7. Provide context in input_mapping
+#    Include information pipeline needs to run
+#
+# 8. Set appropriate poll intervals
+#    Balance responsiveness with resource usage
+#    Too frequent = higher CPU; too long = delays

@@ -46,7 +46,12 @@ const (
 	// TypePipeline runs another pipeline (or a section of it) as a linked
 	// child execution and hands off the child's final output.
 	TypePipeline NodeType = "pipeline"
+	// TypeSaveToMemory pauses for a human to approve adding the input to the
+	// pipeline's persistent Markdown memory before handing it off.
+	TypeSaveToMemory NodeType = "save_to_memory"
 )
+
+const MaxMemoryBudgetBytes = 64 << 10
 
 var knowledgeBaseNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
@@ -181,6 +186,11 @@ type Node struct {
 	// KnowledgeBases appends the contents of these project knowledge bases
 	// to this agent's runtime input.
 	KnowledgeBases []string `yaml:"knowledge_bases,omitempty"`
+	// IncludeMemory adds the pipeline's Markdown memory to this node's system
+	// prompt without changing its input payload.
+	IncludeMemory bool `yaml:"include_memory,omitempty"`
+	// MemoryBudget bounds the included memory in bytes; zero uses the default.
+	MemoryBudget int `yaml:"memory_budget,omitempty"`
 
 	// Handoff lists node IDs that receive this node's output. A standard
 	// agent may hand off to several standard/approval nodes (parallel
@@ -192,6 +202,14 @@ type Node struct {
 	Retry    *RetryPolicy  `yaml:"retry,omitempty"`
 	// MaxReworks bounds LLM-gate rejection loops. It is only valid on gates.
 	MaxReworks int `yaml:"max_reworks,omitempty" json:"max_reworks,omitempty"`
+	// AutoRevise names the agent ID to automatically re-run when this gate
+	// rejects. When set, rejected attempts invoke the named agent (via
+	// reject-to handoff) up to MaxRevisions times before escalating.
+	AutoRevise string `yaml:"auto_revise,omitempty"`
+	// MaxRevisions bounds automatic AI-driven revisions after gate rejection.
+	// Distinct from MaxReworks (human review loop limit). Zero means no
+	// automatic revision. Only valid when AutoRevise is set, 1-2 recommended.
+	MaxRevisions int `yaml:"max_revisions,omitempty" json:"max_revisions,omitempty"`
 	// AdditionalInput lists outputs that this node also requires in its input.
 	AdditionalInput []string `yaml:"additional-input,omitempty"`
 	// Context selects earlier execution outputs to append to runtime input.
@@ -503,9 +521,9 @@ func (p *Pipeline) validate() error {
 			n.Type = TypeStandard
 		}
 		switch n.Type.BaseType() {
-		case TypeStandard, TypeOrchestrator, TypeApproval, TypeLLMGate, TypeManualEdit, TypeCode, TypeOpenSpec, TypeSession, TypePipeline:
+		case TypeStandard, TypeOrchestrator, TypeApproval, TypeLLMGate, TypeManualEdit, TypeCode, TypeOpenSpec, TypeSession, TypePipeline, TypeSaveToMemory:
 		default:
-			return fmt.Errorf("pipeline %q: agent %q has unknown type %q (want standard, orchestrator, approval, llm_gate, manual_edit, code, plugin:<name>, openspec, session, or pipeline)", p.Name, n.ID, n.Type)
+			return fmt.Errorf("pipeline %q: agent %q has unknown type %q (want standard, orchestrator, approval, llm_gate, manual_edit, code, plugin:<name>, openspec, session, save_to_memory, or pipeline)", p.Name, n.ID, n.Type)
 		}
 		p.byID[n.ID] = n
 	}
@@ -722,6 +740,19 @@ func (p *Pipeline) checkStageClosures() error {
 }
 
 func (p *Pipeline) validateNode(n *Node) error {
+	if n.IncludeMemory {
+		switch n.Type {
+		case TypeStandard, TypeLLMGate, TypeOrchestrator:
+		default:
+			return fmt.Errorf("agent %q: include_memory is only supported on standard, llm_gate, and orchestrator nodes", n.ID)
+		}
+	}
+	if n.MemoryBudget < 0 || n.MemoryBudget > MaxMemoryBudgetBytes {
+		return fmt.Errorf("agent %q: memory_budget must be between 0 and %d bytes", n.ID, MaxMemoryBudgetBytes)
+	}
+	if n.MemoryBudget > 0 && !n.IncludeMemory {
+		return fmt.Errorf("agent %q: memory_budget requires include_memory: true", n.ID)
+	}
 	if len(n.KnowledgeBases) > 0 {
 		switch n.Type {
 		case TypeStandard, TypeLLMGate, TypeOrchestrator, TypeSession:
@@ -895,6 +926,18 @@ func (p *Pipeline) validateNode(n *Node) error {
 	if n.MaxReworks < 0 || n.MaxReworks > 10 {
 		return fmt.Errorf("llm_gate %q: max_reworks must be between 0 and 10", n.ID)
 	}
+	if n.Type != TypeLLMGate && (n.AutoRevise != "" || n.MaxRevisions != 0) {
+		return fmt.Errorf("agent %q: auto_revise and max_revisions are only supported on llm_gate nodes", n.ID)
+	}
+	if n.AutoRevise != "" && n.MaxRevisions == 0 {
+		return fmt.Errorf("llm_gate %q: auto_revise requires a positive max_revisions", n.ID)
+	}
+	if n.MaxRevisions < 0 || n.MaxRevisions > 2 {
+		return fmt.Errorf("llm_gate %q: max_revisions must be between 0 and 2", n.ID)
+	}
+	if n.AutoRevise != "" && n.RejectTo != n.AutoRevise {
+		return fmt.Errorf("llm_gate %q: auto_revise agent %q must match reject-to target", n.ID, n.AutoRevise)
+	}
 	if err := validateContext(n); err != nil {
 		return err
 	}
@@ -970,6 +1013,9 @@ func (p *Pipeline) validateNode(n *Node) error {
 		}
 		if n.RejectTo != "" && n.MaxReworks == 0 {
 			return fmt.Errorf("llm_gate %q: reject-to requires a positive max_reworks limit", n.ID)
+		}
+		if n.AutoRevise != "" && n.MaxReworks == 0 {
+			return fmt.Errorf("llm_gate %q: auto_revise requires both max_reworks and max_revisions", n.ID)
 		}
 	case TypeManualEdit:
 		if n.Runtime != "" || n.Prompt != "" || len(n.Stages) > 0 {

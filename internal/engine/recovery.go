@@ -281,6 +281,14 @@ func (eng *Engine) Restart(execID string, opts RestartOptions) (string, error) {
 	downstream := downstreamOf(p, node.ID)
 	rerun := func(nodeID string) bool { return nodeID == node.ID || downstream[nodeID] }
 
+	memorySnapshot := ""
+	if eng.memory != nil {
+		memorySnapshot, err = eng.memory.GetMemoryContent(source.Pipeline)
+		if err != nil {
+			return "", fmt.Errorf("loading memory for pipeline %q: %w", source.Pipeline, err)
+		}
+	}
+
 	ctx, cancel := context.WithCancel(context.Background())
 	le := &liveExec{
 		exec: &Execution{
@@ -295,6 +303,7 @@ func (eng *Engine) Restart(execID string, opts RestartOptions) (string, error) {
 			Runs:       []*NodeRun{},
 		},
 		p:              p,
+		memorySnapshot: memorySnapshot,
 		ctx:            ctx,
 		cancel:         cancel,
 		done:           make(chan struct{}),
@@ -319,6 +328,7 @@ func (eng *Engine) Restart(execID string, opts RestartOptions) (string, error) {
 		Input:                   selected.Input,
 		Format:                  node.Format,
 		AdditionalInputResolved: selected.AdditionalInputResolved,
+		MemoryVersion:           selected.MemoryVersion,
 		FromNodeID:              selected.FromNodeID,
 		Snapshot:                selected.Snapshot,
 	}

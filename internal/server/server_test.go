@@ -539,6 +539,96 @@ agents:
 	}
 }
 
+func TestSaveToMemoryEndpointPersistsEditedMarkdown(t *testing.T) {
+	p, err := pipeline.Parse([]byte(`
+name: demo
+entry: update
+agents:
+  - id: update
+    runtime: mock
+    prompt: Draft a memory update
+    handoff: [save]
+  - id: save
+    type: save_to_memory
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := runtime.NewRegistry(map[string]config.RuntimeConfig{"mock": {Type: "mock"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry.Register(&runtime.Mock{RuntimeName: "mock", Handler: func(context.Context, runtime.Request) (string, error) {
+		return "# Model proposal", nil
+	}})
+	stateDir := t.TempDir()
+	store, err := engine.NewStore(stateDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	eng, err := engine.New(map[string]*pipeline.Pipeline{"demo": p}, registry, store)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := New(eng, "test", func() (map[string]*pipeline.Pipeline, error) {
+		return map[string]*pipeline.Pipeline{"demo": p}, nil
+	}, nil, nil).Handler()
+
+	execID, err := eng.Start("demo", "input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var waiting []*engine.NodeRun
+	for deadline := time.Now().Add(5 * time.Second); len(waiting) == 0 && time.Now().Before(deadline); {
+		waiting = eng.WaitingApprovals(execID)
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(waiting) != 1 {
+		t.Fatal("execution did not reach memory approval")
+	}
+	const edited = "# Human-edited memory\n\n- Reviewed finding."
+	body, err := json.Marshal(map[string]any{
+		"run_id": waiting[0].ID, "approved": true, "approved_by": "reviewer",
+		"comment": "Reviewed", "memory_content": edited,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodPost,
+		"/api/executions/"+execID+"/save-to-memory", bytes.NewReader(body)))
+	if response.Code != http.StatusOK {
+		t.Fatalf("save-to-memory status = %d: %s", response.Code, response.Body.String())
+	}
+	saved, err := os.ReadFile(filepath.Join(stateDir, "memory", "demo.md"))
+	if err != nil || string(saved) != edited {
+		t.Fatalf("saved memory = %q (%v), want edited proposal", saved, err)
+	}
+	done, err := eng.Wait(execID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("execution did not finish")
+	}
+	execution, err := eng.Get(execID)
+	if err != nil || execution.Status != engine.StatusCompleted {
+		t.Fatalf("execution = %v, %v", execution, err)
+	}
+	for _, run := range execution.Runs {
+		if run.Type == pipeline.TypeSaveToMemory {
+			if run.Output != edited {
+				t.Fatalf("memory gate output = %q, want edited document", run.Output)
+			}
+			return
+		}
+	}
+	t.Fatal("execution has no save_to_memory run")
+}
+
 func TestRestartInterruptedRunEndpoint(t *testing.T) {
 	stateDir := t.TempDir()
 	store, err := engine.NewStore(stateDir)

@@ -96,6 +96,9 @@ func pythonChain(p *pipeline.Pipeline, cfg *config.Config, entry string, earlier
 		if n == nil {
 			return nil, fmt.Errorf("Python export: unknown node %q", id)
 		}
+		if n.IncludeMemory {
+			return nil, fmt.Errorf("Python export: node %q uses pipeline memory, which is not supported", id)
+		}
 		used[id] = true
 		positions[id] = len(nodes)
 		switch n.Type.BaseType() {

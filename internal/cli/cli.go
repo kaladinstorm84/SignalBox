@@ -19,6 +19,7 @@ import (
 	"github.com/kaladinstorm84/SignalBox/internal/runtime"
 	"github.com/kaladinstorm84/SignalBox/internal/schema"
 	"github.com/kaladinstorm84/SignalBox/internal/server"
+	"github.com/kaladinstorm84/SignalBox/internal/triggers"
 	"github.com/kaladinstorm84/SignalBox/internal/watcher"
 )
 
@@ -119,6 +120,7 @@ func cmdInit(args []string) error {
 		filepath.Join(abs, "plugins", "word-count", "plugin.yaml"):             wordCountPluginTemplate,
 		filepath.Join(abs, "plugins", "word-count", "main.py"):                 wordCountScriptTemplate,
 		filepath.Join(abs, "knowledge-bases", "project-handbook", "policy.md"): projectHandbookTemplate,
+		filepath.Join(abs, "triggers.yaml"):                                    triggersTemplate,
 		filepath.Join(abs, ".gitignore"):                                       gitignoreTemplate,
 		filepath.Join(abs, "AGENTS.md"):                                        agentsTemplate,
 	}
@@ -208,6 +210,24 @@ func cmdServe(args []string) error {
 	eng.SetWorkerLauncher(func(req engine.WorkerRequest) (string, error) {
 		return launchWorker(cfg, eng.Store(), req)
 	})
+
+	// Initialize trigger manager
+	tm := triggers.NewManager(cfg.Root, "triggers.yaml")
+	if err := tm.Load(); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: failed to load triggers: %v\n", err)
+	}
+
+	// Create and start the orchestrator
+	orch, err := triggers.NewOrchestrator(tm)
+	if err != nil {
+		return fmt.Errorf("failed to create trigger orchestrator: %w", err)
+	}
+
+	if err := orch.Start(); err != nil {
+		return fmt.Errorf("failed to start triggers: %w", err)
+	}
+	defer orch.Stop()
+
 	listen := cfg.Addr()
 	if *addr != "" {
 		listen = *addr
@@ -215,6 +235,10 @@ func cmdServe(args []string) error {
 	srv := server.New(eng, cfg.Project, func() (map[string]*pipeline.Pipeline, error) {
 		return loadProjectPipelines(cfg)
 	}, watcher.New(cfg.StatePath(), eng.Start), cfg.Watchers, cfg.Root)
+
+	// Set the trigger manager on the server
+	srv.SetTriggerManager(tm)
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	go recoverWorkers(ctx, eng.Store())
@@ -229,7 +253,7 @@ func cmdServe(args []string) error {
 func cmdRun(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	input := fs.String("input", "", "input handed to the entry agent (reads stdin if omitted)")
-	autoApprove := fs.Bool("yes", false, "automatically approve all approval gates (non-interactive runs)")
+	autoApprove := fs.Bool("yes", false, "automatically approve approval gates; memory updates still require a human")
 	params := paramFlag{}
 	fs.Var(params, "param", "pipeline parameter as name=value (repeatable)")
 	var filePaths fileFlag
@@ -346,22 +370,39 @@ func cmdRun(args []string) error {
 				continue
 			}
 			handled[run.ID] = true
-			fmt.Printf("\n=== approval required: %s ===\n", run.NodeID)
+
+			// Determine if this is a save_to_memory or approval gate
+			prompt := "approve"
+			if run.Type == pipeline.TypeSaveToMemory {
+				prompt = "save to memory"
+			}
+
+			fmt.Printf("\n=== %s required: %s ===\n", prompt, run.NodeID)
 			fmt.Printf("--- payload ---\n%s\n---------------\n", run.Input)
 			approved := true
 			comment := ""
-			if *autoApprove {
-				fmt.Println("auto-approved (--yes)")
+			if *autoApprove && run.Type == pipeline.TypeSaveToMemory {
+				approved = false
+				fmt.Println("memory updates require explicit human approval; skipping save (--yes)")
+			} else if *autoApprove {
+				fmt.Printf("auto-%s (--yes)\n", prompt)
 			} else {
-				fmt.Print("approve? [y/N]: ")
+				fmt.Printf("%s? [y/N]: ", prompt)
 				line, _ := reader.ReadString('\n')
 				approved = strings.HasPrefix(strings.ToLower(strings.TrimSpace(line)), "y")
 				fmt.Print("comment (optional): ")
 				c, _ := reader.ReadString('\n')
 				comment = strings.TrimSpace(c)
 			}
-			if err := eng.Approve(execID, run.ID, approved, "terminal", comment); err != nil {
-				fmt.Fprintf(os.Stderr, "approve failed: %v\n", err)
+
+			if run.Type == pipeline.TypeSaveToMemory {
+				if err := eng.SaveToMemory(execID, run.ID, approved, "terminal", comment); err != nil {
+					fmt.Fprintf(os.Stderr, "save to memory failed: %v\n", err)
+				}
+			} else {
+				if err := eng.Approve(execID, run.ID, approved, "terminal", comment); err != nil {
+					fmt.Fprintf(os.Stderr, "approve failed: %v\n", err)
+				}
 			}
 		}
 		for _, run := range eng.WaitingRetries(execID) {

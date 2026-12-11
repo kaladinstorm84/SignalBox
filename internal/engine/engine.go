@@ -36,6 +36,7 @@ type Engine struct {
 	callSlots     chan struct{}
 	projectRoot   string
 	knowledge     *knowledgebase.Store
+	memory        *MemoryStore
 	launchWorker  func(WorkerRequest) (string, error)
 	persistError  error
 	workerStarted bool
@@ -47,18 +48,20 @@ type Engine struct {
 
 // liveExec is the in-memory state wrapped around a persisted Execution.
 type liveExec struct {
-	exec           *Execution
-	p              *pipeline.Pipeline
-	ctx            context.Context
-	cancel         context.CancelFunc
-	liveRuns       int
-	done           chan struct{}
-	approvals      map[string]chan approvalDecision
-	manualEdits    map[string]chan manualEditDecision
-	retries        map[string]*pendingRetry
-	orchs          map[string]*orchInstance
-	outputsChanged chan struct{}
-	reworks        map[string]*reworkState
+	exec            *Execution
+	p               *pipeline.Pipeline
+	memorySnapshot  string
+	ctx             context.Context
+	cancel          context.CancelFunc
+	liveRuns        int
+	done            chan struct{}
+	approvals       map[string]chan approvalDecision
+	memoryApprovals map[string]chan memoryApprovalDecision
+	manualEdits     map[string]chan manualEditDecision
+	retries         map[string]*pendingRetry
+	orchs           map[string]*orchInstance
+	outputsChanged  chan struct{}
+	reworks         map[string]*reworkState
 	// joins holds fan-in nodes outside any stage still waiting for inputs.
 	joins        map[string][]deliveredInput
 	joinExpected map[string]int
@@ -90,6 +93,15 @@ type approvalDecision struct {
 	comment    string
 }
 
+type memoryApprovalDecision struct {
+	approved   bool
+	approvedBy string
+	comment    string
+	content    string
+	contentSet bool
+	result     chan error
+}
+
 type manualEditDecision struct {
 	output   string
 	editedBy string
@@ -118,10 +130,11 @@ type deliveredInput struct {
 // reworkState gives a rejection loop its own fan-in counts and buffers, so
 // repeated deliveries cannot consume inputs belonging to the original graph.
 type reworkState struct {
-	counts   map[string]int
-	joins    map[string][]deliveredInput
-	returnTo string
-	gates    map[string]int
+	counts              map[string]int
+	joins               map[string][]deliveredInput
+	returnTo            string
+	gates               map[string]int
+	gateAutoRevisions   map[string]int // tracks automatic AI-revision count per gate
 }
 
 // stageState tracks the chains currently running on behalf of one
@@ -159,6 +172,9 @@ func NewWithLimit(pipelines map[string]*pipeline.Pipeline, registry *runtime.Reg
 		eng.projectRoot = projectRoot[0]
 		eng.knowledge = knowledgebase.New(projectRoot[0])
 	}
+	if store != nil {
+		eng.memory = NewMemoryStore(store.StateDir())
+	}
 	return eng, nil
 }
 
@@ -178,6 +194,12 @@ func NewWithConfig(pipelines map[string]*pipeline.Pipeline, registry *runtime.Re
 		knowledge:    knowledgebase.New(cfg.Root),
 		uploadLimits: DefaultUploadLimits(),
 	}
+
+	// Initialize memory store if we have a store
+	if store != nil {
+		eng.memory = NewMemoryStore(store.StateDir())
+	}
+
 	return eng, nil
 }
 
@@ -205,24 +227,24 @@ func (eng *Engine) SetPipelines(pipelines map[string]*pipeline.Pipeline) {
 // with proper precedence: project (lowest) -> pipeline -> node (highest).
 func (eng *Engine) mergeVariables(node *pipeline.Node, p *pipeline.Pipeline) map[string]string {
 	result := make(map[string]string)
-	
+
 	// Start with project-level variables
 	if eng.config != nil {
 		for k, v := range eng.config.Variables {
 			result[k] = v
 		}
 	}
-	
+
 	// Override with pipeline-level variables
 	for k, v := range p.Variables {
 		result[k] = v
 	}
-	
+
 	// Override with node-level variables
 	for k, v := range node.Variables {
 		result[k] = v
 	}
-	
+
 	return result
 }
 
@@ -278,6 +300,14 @@ func (eng *Engine) startLocked(spec startSpec) (*liveExec, error) {
 			return nil, fmt.Errorf("pipeline %q has no agent %q", spec.pipeline, id)
 		}
 	}
+	memorySnapshot := ""
+	if eng.memory != nil {
+		memory, err := eng.memory.GetMemoryContent(spec.pipeline)
+		if err != nil {
+			return nil, fmt.Errorf("loading memory for pipeline %q: %w", spec.pipeline, err)
+		}
+		memorySnapshot = memory
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	le := &liveExec{
 		exec: &Execution{
@@ -290,17 +320,19 @@ func (eng *Engine) startLocked(spec startSpec) (*liveExec, error) {
 			Parent:     spec.parent,
 			CreatedAt:  time.Now().UTC(),
 		},
-		p:              p,
-		ctx:            ctx,
-		cancel:         cancel,
-		done:           make(chan struct{}),
-		approvals:      map[string]chan approvalDecision{},
-		retries:        map[string]*pendingRetry{},
-		orchs:          map[string]*orchInstance{},
-		outputsChanged: make(chan struct{}),
-		joinExpected:   p.JoinCounts(pipeline.TopScope),
-		entry:          spec.from,
-		stopAt:         spec.until,
+		p:               p,
+		memorySnapshot:  memorySnapshot,
+		ctx:             ctx,
+		cancel:          cancel,
+		done:            make(chan struct{}),
+		approvals:       map[string]chan approvalDecision{},
+		memoryApprovals: map[string]chan memoryApprovalDecision{},
+		retries:         map[string]*pendingRetry{},
+		orchs:           map[string]*orchInstance{},
+		outputsChanged:  make(chan struct{}),
+		joinExpected:    p.JoinCounts(pipeline.TopScope),
+		entry:           spec.from,
+		stopAt:          spec.until,
 	}
 	if spec.from != "" {
 		le.joinExpected = joinCountsFrom(p, spec.from)
@@ -321,24 +353,36 @@ func (eng *Engine) startLocked(spec startSpec) (*liveExec, error) {
 	return le, nil
 }
 
-// Approve resolves a pending approval gate.
+// Approve resolves a pending approval gate. save_to_memory gates are also
+// waiting_approval runs, so they are resolved here too; this keeps every
+// approval client (web UI, CLI, MCP) working without knowing the node type.
 func (eng *Engine) Approve(execID, runID string, approved bool, approvedBy, comment string) error {
 	if _, remote, err := eng.remote(WorkerRequest{Op: "approve", ExecID: execID, RunID: runID, Decision: approved, Actor: approvedBy, Text: comment}); remote {
 		return err
 	}
 	eng.mu.Lock()
-	defer eng.mu.Unlock()
 	le, ok := eng.execs[execID]
 	if !ok {
+		eng.mu.Unlock()
 		return fmt.Errorf("unknown execution %q", execID)
 	}
-	le = ownerLocked(le, func(x *liveExec) bool { _, ok := x.approvals[runID]; return ok })
+	le = ownerLocked(le, func(x *liveExec) bool {
+		_, gate := x.approvals[runID]
+		_, memory := x.memoryApprovals[runID]
+		return gate || memory
+	})
+	if _, ok := le.memoryApprovals[runID]; ok {
+		eng.mu.Unlock()
+		return eng.SaveToMemoryContent(execID, runID, approved, approvedBy, "", false, comment)
+	}
 	ch, ok := le.approvals[runID]
 	if !ok {
+		eng.mu.Unlock()
 		return fmt.Errorf("no pending approval %q in execution %q", runID, execID)
 	}
 	delete(le.approvals, runID)
 	ch <- approvalDecision{approved: approved, approvedBy: approvedBy, comment: comment}
+	eng.mu.Unlock()
 	return nil
 }
 
@@ -364,6 +408,49 @@ func (eng *Engine) SubmitManualEdit(execID, runID, output, editedBy string) erro
 	delete(le.manualEdits, runID)
 	ch <- manualEditDecision{output: output, editedBy: editedBy}
 	return nil
+}
+
+// SaveToMemory resolves a pending save_to_memory gate using the node's proposal.
+func (eng *Engine) SaveToMemory(execID, runID string, approved bool, approvedBy, comment string) error {
+	return eng.SaveToMemoryContent(execID, runID, approved, approvedBy, "", false, comment)
+}
+
+// SaveToMemoryContent resolves a memory gate and optionally replaces its
+// proposal with a human-edited document before it is saved.
+func (eng *Engine) SaveToMemoryContent(execID, runID string, approved bool, approvedBy, content string, contentSet bool, comment string) error {
+	if _, remote, err := eng.remote(WorkerRequest{
+		Op: "save_memory", ExecID: execID, RunID: runID, Decision: approved,
+		Actor: approvedBy, Text: comment, Content: content, ContentSet: contentSet,
+	}); remote {
+		return err
+	}
+	eng.mu.Lock()
+	le, ok := eng.execs[execID]
+	if !ok {
+		eng.mu.Unlock()
+		return fmt.Errorf("unknown execution %q", execID)
+	}
+	le = ownerLocked(le, func(x *liveExec) bool { _, ok := x.memoryApprovals[runID]; return ok })
+	ch, ok := le.memoryApprovals[runID]
+	if !ok {
+		eng.mu.Unlock()
+		return fmt.Errorf("no pending memory approval %q in execution %q", runID, execID)
+	}
+	delete(le.memoryApprovals, runID)
+	result := make(chan error, 1)
+	ch <- memoryApprovalDecision{
+		approved: approved, approvedBy: approvedBy, comment: comment,
+		content: content, contentSet: contentSet, result: result,
+	}
+	ctx := le.ctx
+	eng.mu.Unlock()
+
+	select {
+	case err := <-result:
+		return err
+	case <-ctx.Done():
+		return fmt.Errorf("execution %q was canceled before the memory decision completed", execID)
+	}
 }
 
 // ResolveFailure resumes a run paused after a failed agent call: retry
@@ -827,6 +914,10 @@ func (eng *Engine) runNode(le *liveExec, run *NodeRun, node *pipeline.Node, octx
 		eng.runApproval(le, run, node, octx)
 		return
 	}
+	if node.Type == pipeline.TypeSaveToMemory {
+		eng.runSaveToMemory(le, run, node, octx)
+		return
+	}
 	if node.Type == pipeline.TypeManualEdit {
 		eng.runManualEdit(le, run, node, octx)
 		return
@@ -894,7 +985,11 @@ func (eng *Engine) runNode(le *liveExec, run *NodeRun, node *pipeline.Node, octx
 			if err != nil {
 				return "", err
 			}
-			req := agentRequest(run, node.Prompt, knowledgeInput)
+			systemPrompt, err := eng.withPipelineMemory(le, node, node.Prompt)
+			if err != nil {
+				return "", err
+			}
+			req := agentRequest(run, systemPrompt, knowledgeInput)
 			req.Schema = sch
 			req.Variables = eng.mergeVariables(node, le.p)
 			delivery.apply(&req)
@@ -973,6 +1068,89 @@ func (eng *Engine) runApproval(le *liveExec, run *NodeRun, node *pipeline.Node, 
 	eng.finishRunRejected(le, run, node, octx, decision.comment, run.Input)
 }
 
+func (eng *Engine) runSaveToMemory(le *liveExec, run *NodeRun, node *pipeline.Node, octx *stageState) {
+	eng.mu.Lock()
+	now := time.Now().UTC()
+	run.Status = StatusWaitingApproval
+	run.StartedAt = &now
+	if run.MemoryVersion == "" {
+		run.MemoryVersion = memoryVersion(le.memorySnapshot)
+	}
+	if le.memoryApprovals == nil {
+		le.memoryApprovals = map[string]chan memoryApprovalDecision{}
+	}
+	ch := make(chan memoryApprovalDecision, 1)
+	le.memoryApprovals[run.ID] = ch
+	eng.persistLocked(le)
+	eng.mu.Unlock()
+
+	var decision memoryApprovalDecision
+	select {
+	case decision = <-ch:
+	case <-le.ctx.Done():
+		select {
+		case decision = <-ch:
+		default:
+			eng.mu.Lock()
+			delete(le.memoryApprovals, run.ID)
+			if !run.Status.Terminal() {
+				run.Status = StatusCanceled
+				finished := time.Now().UTC()
+				run.FinishedAt = &finished
+			}
+			eng.releaseStageLocked(octx)
+			eng.endRunLocked(le)
+			eng.persistLocked(le)
+			eng.mu.Unlock()
+			return
+		}
+	}
+
+	eng.mu.Lock()
+	run.ApprovedBy = decision.approvedBy
+	run.Comment = decision.comment
+	run.DecisionSource = "human"
+	if decision.approved {
+		run.Decision = "approve"
+	} else {
+		run.Decision = "reject"
+	}
+	eng.mu.Unlock()
+
+	output := run.Input
+	outcome := "reject"
+	if decision.approved {
+		if eng.memory == nil {
+			err := fmt.Errorf("pipeline memory is not configured for this execution")
+			if decision.result != nil {
+				decision.result <- err
+			}
+			eng.finishRunErr(le, run, node, octx, err)
+			return
+		}
+		content := run.Input
+		if decision.contentSet {
+			content = decision.content
+		}
+		if err := eng.memory.ReplaceMemory(le.p.Name, run.MemoryVersion, content); err != nil {
+			if decision.result != nil {
+				decision.result <- err
+			}
+			eng.finishRunErr(le, run, node, octx, err)
+			return
+		}
+		output = content
+		outcome = "approve"
+		if decision.result != nil {
+			decision.result <- nil
+		}
+	} else if decision.result != nil {
+		decision.result <- nil
+	}
+
+	eng.finishRunOK(le, run, node, output, octx, outcome)
+}
+
 type gateVerdict struct {
 	Decision *string `json:"decision"`
 	Feedback *string `json:"feedback"`
@@ -1006,7 +1184,11 @@ func (eng *Engine) runLLMGate(le *liveExec, run *NodeRun, node *pipeline.Node, o
 			if err != nil {
 				return "", err
 			}
-			req := agentRequest(run, prompt, knowledgeInput)
+			systemPrompt, err := eng.withPipelineMemory(le, node, prompt)
+			if err != nil {
+				return "", err
+			}
+			req := agentRequest(run, systemPrompt, knowledgeInput)
 			req.Schema = sch
 			req.Variables = eng.mergeVariables(node, le.p)
 			delivery.apply(&req)
@@ -1048,8 +1230,12 @@ func (eng *Engine) runLLMGate(le *liveExec, run *NodeRun, node *pipeline.Node, o
 	run.DecisionSource = "llm_gate"
 	run.Decision = *verdict.Decision
 	run.Comment = *verdict.Feedback
+	run.GateAutoRevisionLimit = node.MaxRevisions
 	if work := le.reworks[run.ID]; work != nil {
 		run.GateReworks = work.gates[node.ID]
+		if work.gateAutoRevisions != nil {
+			run.GateRevisions = work.gateAutoRevisions[node.ID]
+		}
 	}
 	eng.persistLocked(le)
 	eng.mu.Unlock()
@@ -1144,7 +1330,21 @@ func (eng *Engine) finishRunRejected(le *liveExec, run *NodeRun, node *pipeline.
 		if work != nil {
 			reworks = work.gates[node.ID]
 		}
-		if reworks >= node.MaxReworks {
+		autoRevisions := 0
+		if work != nil && work.gateAutoRevisions != nil {
+			autoRevisions = work.gateAutoRevisions[node.ID]
+		}
+		
+		// Check if we should attempt auto-revision first
+		if node.AutoRevise != "" && autoRevisions < node.MaxRevisions {
+			if work == nil {
+				work = &reworkState{gates: map[string]int{}, gateAutoRevisions: map[string]int{}}
+			} else if work.gateAutoRevisions == nil {
+				work.gateAutoRevisions = map[string]int{}
+			}
+			work.gateAutoRevisions[node.ID] = autoRevisions + 1
+			reworked = eng.reworkAfterRejectionLocked(le, run, node, octx, note, work)
+		} else if reworks >= node.MaxReworks {
 			limitReached = true
 			if hasGateEscalateRoute(node) {
 				run.GateEscalation = "rework_limit"
@@ -1161,7 +1361,7 @@ func (eng *Engine) finishRunRejected(le *liveExec, run *NodeRun, node *pipeline.
 			}
 		} else {
 			if work == nil {
-				work = &reworkState{gates: map[string]int{}}
+				work = &reworkState{gates: map[string]int{}, gateAutoRevisions: map[string]int{}}
 			} else if work.gates == nil {
 				work.gates = map[string]int{}
 			}
@@ -1759,7 +1959,11 @@ func (eng *Engine) invokeOrchPrompt(le *liveExec, run *NodeRun, node *pipeline.N
 		if err != nil {
 			return "", err
 		}
-		req := runtime.Request{SystemPrompt: prompt, Input: knowledgeInput, Model: node.Model}
+		systemPrompt, err := eng.withPipelineMemory(le, node, prompt)
+		if err != nil {
+			return "", err
+		}
+		req := runtime.Request{SystemPrompt: systemPrompt, Input: knowledgeInput, Model: node.Model}
 		req.Variables = eng.mergeVariables(node, le.p)
 		return eng.invokeAgent(le, run, node, node.Retry, retry, req, stageTarget...)
 	})

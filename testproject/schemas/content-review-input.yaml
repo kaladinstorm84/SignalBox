@@ -1,0 +1,19 @@
+$schema: http://json-schema.org/draft-07/schema#
+title: Content Review Input
+description: Input schema for content review with auto-revision pipeline
+type: object
+properties:
+  content:
+    type: string
+    description: The content to review (article, documentation, etc)
+  guidelines:
+    type: string
+    description: Quality guidelines and requirements
+  tone:
+    type: string
+    enum: [professional, casual, technical, creative]
+    default: professional
+    description: Desired tone for the content
+required:
+  - content
+  - guidelines

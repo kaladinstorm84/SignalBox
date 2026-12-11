@@ -117,14 +117,20 @@ type NodeRun struct {
 	Logs []StageLog `json:"logs,omitempty"`
 
 	// Human review metadata.
-	ApprovedBy string `json:"approved_by,omitempty"`
-	EditedBy   string `json:"edited_by,omitempty"`
-	Comment    string `json:"comment,omitempty"`
+	ApprovedBy    string `json:"approved_by,omitempty"`
+	EditedBy      string `json:"edited_by,omitempty"`
+	Comment       string `json:"comment,omitempty"`
+	MemoryVersion string `json:"memory_version,omitempty"`
 	// DecisionSource and Decision distinguish automated gate verdicts from
 	// human approvals in persisted history and the UI.
 	DecisionSource string `json:"decision_source,omitempty"`
 	Decision       string `json:"decision,omitempty"`
 	GateReworks    int    `json:"gate_reworks,omitempty"`
+	// GateRevisions counts automatic AI-driven revisions when auto_revise
+	// is enabled. Distinct from GateReworks (human review iterations).
+	GateRevisions   int `json:"gate_revisions,omitempty"`
+	// GateAutoRevisionLimit records the max_revisions limit for auditing.
+	GateAutoRevisionLimit int `json:"gate_auto_revision_limit,omitempty"`
 	// GateEscalation records why an LLM gate routed its result to a human.
 	GateEscalation string `json:"gate_escalation,omitempty"`
 

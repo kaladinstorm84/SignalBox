@@ -22,15 +22,17 @@ const workerDBNow = "CAST(unixepoch('subsec') * 1000000000 AS INTEGER)"
 
 // WorkerRequest is the private, durable control protocol. It is not an HTTP API.
 type WorkerRequest struct {
-	Op       string
-	ExecID   string
-	RunID    string
-	Text     string
-	Actor    string
-	Decision bool
-	Start    StartOptions
-	Restart  RestartOptions
-	Uploads  []string
+	Op         string
+	ExecID     string
+	RunID      string
+	Text       string
+	Content    string
+	ContentSet bool
+	Actor      string
+	Decision   bool
+	Start      StartOptions
+	Restart    RestartOptions
+	Uploads    []string
 }
 
 // WorkerResponse carries a durable acknowledgement; Changed preserves the
@@ -449,6 +451,8 @@ func (eng *Engine) ExecuteWorkerRequest(req WorkerRequest) WorkerResponse {
 		}
 	case "approve":
 		err = eng.Approve(req.ExecID, req.RunID, req.Decision, req.Actor, req.Text)
+	case "save_memory":
+		err = eng.SaveToMemoryContent(req.ExecID, req.RunID, req.Decision, req.Actor, req.Content, req.ContentSet, req.Text)
 	case "edit":
 		err = eng.SubmitManualEdit(req.ExecID, req.RunID, req.Text, req.Actor)
 	case "retry":

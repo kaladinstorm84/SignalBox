@@ -402,7 +402,7 @@ assert not list(checkpoint.parent.glob(".checkpoint-*"))
 }
 
 func TestPythonExportRejectsUnsupportedFeatures(t *testing.T) {
-	for _, feature := range []string{"parallel", "retry", "node-type", "runtime-type", "parameterized-model"} {
+	for _, feature := range []string{"parallel", "retry", "node-type", "runtime-type", "parameterized-model", "pipeline-memory"} {
 		t.Run(feature, func(t *testing.T) {
 			p, err := pipeline.Parse([]byte("name: test\nagents:\n  - id: first\n    runtime: agent\n    prompt: write\n"))
 			if err != nil {
@@ -420,6 +420,8 @@ func TestPythonExportRejectsUnsupportedFeatures(t *testing.T) {
 				cfg.Runtimes["agent"] = config.RuntimeConfig{Type: "openai"}
 			case "parameterized-model":
 				p.Nodes[0].Model = "${{ params.model }}"
+			case "pipeline-memory":
+				p.Nodes[0].IncludeMemory = true
 			}
 			if _, err := Python(p, cfg); err == nil {
 				t.Fatal("unsupported feature silently exported")

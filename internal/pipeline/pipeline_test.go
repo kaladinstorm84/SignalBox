@@ -188,6 +188,32 @@ func TestKnowledgeBasesValidation(t *testing.T) {
 	}
 }
 
+func TestPipelineMemoryValidation(t *testing.T) {
+	valid := "name: p\nentry: a\nagents:\n  - id: a\n    runtime: mock\n    include_memory: true\n    memory_budget: 8192\n"
+	p, err := Parse([]byte(valid))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if node := p.Node("a"); !node.IncludeMemory || node.MemoryBudget != 8192 {
+		t.Fatalf("memory settings = include:%v budget:%d", node.IncludeMemory, node.MemoryBudget)
+	}
+	for _, test := range []struct {
+		name string
+		yaml string
+		want string
+	}{
+		{name: "unsupported node", yaml: strings.Replace(valid, "runtime: mock", "type: approval", 1), want: "only supported"},
+		{name: "budget without memory", yaml: strings.Replace(valid, "    include_memory: true\n", "", 1), want: "requires include_memory"},
+		{name: "budget too large", yaml: strings.Replace(valid, "memory_budget: 8192", "memory_budget: 65537", 1), want: "must be between"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if _, err := Parse([]byte(test.yaml)); err == nil || !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestRetryPolicyValidation(t *testing.T) {
 	valid := "name: p\nagents:\n  - id: worker\n    runtime: mock\n    retry: {count: 2, backoff: 250ms}\n"
 	p, err := Parse([]byte(valid))

@@ -43,6 +43,7 @@ on your PATH, or to install without Go.
 | [Pipelines and agent types](help/pipelines.md) | YAML examples, handoffs, human approvals and LLM quality gates |
 | [Parameters, imports and templates](help/parameters-and-templates.md) | Reusable and configurable workflows |
 | [Pipeline chaining](help/pipeline-chaining.md) | Child pipelines and reusable sections |
+| [Pipeline memory](help/pipeline-memory.md) | Curated Markdown context and human-reviewed updates across runs |
 | [Runtimes, models and MCP access](help/runtimes.md) | AI backends, model overrides and agent tool access |
 | [Knowledge bases](help/knowledge-bases.md) | Documents attached to agent context |
 | [Structured responses and schemas](help/structured-output.md) | JSON validation, repair and field routing |

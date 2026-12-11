@@ -427,6 +427,8 @@
         <span class="lever blue" data-n="7" aria-hidden="true"></span><span>Registry</span></a>
       <a href="#/watchers" data-nav="watchers">
         <span class="lever yellow" data-n="9" aria-hidden="true"></span><span>Watchers</span></a>
+      <a href="#/triggers" data-nav="triggers">
+        <span class="lever green" data-n="10" aria-hidden="true"></span><span>Triggers</span></a>
       <a href="#/settings" data-nav="settings">
         <span class="lever white" data-n="8" aria-hidden="true"></span><span>Settings</span></a>
     </nav>
@@ -573,6 +575,7 @@ function route() {
   if (hash.startsWith('#/knowledge-bases')) return showKnowledgeBases();
   if (hash === '#/schemas') return showSchemas();
   if (hash === '#/watchers') return showWatchers();
+  if (hash === '#/triggers') return showTriggers();
   if (hash.startsWith('#/settings')) return showSettings();
   const registryRoute = hash.match(/^#\/registry(?:\/(pipelines|knowledge|plugins))?(?:\/(.+))?$/);
   if (registryRoute) return showRegistry(registryRoute[2] ? decodeURIComponent(registryRoute[2]) : '', registryRoute[1] === 'plugins' ? 'plugin' : registryRoute[1] === 'knowledge' ? 'knowledge' : 'pipeline');
@@ -1064,14 +1067,15 @@ function renderRun(x, r) {
     ${r.verdict ? `<details data-key="${esc(r.id)}:verdict" open><summary>verdict <span class="muted">(${esc(r.schema)} JSON)</span></summary><pre class="out">${esc(r.verdict)}</pre>${rawAnswer(r)}</details>` : ''}
     ${r.edited_by ? `<div class="muted" style="margin-top:8px">Edited by ${esc(r.edited_by)}</div>` : ''}
     ${r.decision_source === 'llm_gate' ? `<div class="muted" style="margin-top:8px">LLM gate ${esc(r.decision || r.status)}${r.gate_reworks ? ` · rework ${r.gate_reworks}` : ''}${r.gate_escalation ? ` · escalated: ${r.gate_escalation === 'rework_limit' ? 'rework limit reached' : 'human requested'}` : ''}${r.comment ? ': ' + esc(r.comment) : ''}</div>` : ''}
-    ${r.approved_by ? `<div class="muted" style="margin-top:8px">${r.status === 'rejected' ? 'Rejected' : 'Approved'} by ${esc(r.approved_by)}${r.comment ? ': ' + esc(r.comment) : ''}</div>` : ''}
+    ${r.approved_by ? `<div class="muted" style="margin-top:8px">${r.type === 'save_to_memory' ? (r.decision === 'reject' ? 'Not saved to memory' : 'Saved to memory') : (r.status === 'rejected' ? 'Rejected' : 'Approved')} by ${esc(r.approved_by)}${r.comment ? ': ' + esc(r.comment) : ''}</div>` : ''}
     ${waiting ? `
       <div class="approve-box">
-        <span class="held"><i class="aspect"></i><b>Human approval required</b></span>
+        <span class="held"><i class="aspect"></i><b>${r.type === 'save_to_memory' ? 'Save to pipeline memory?' : 'Human approval required'}</b></span>
+        ${r.type === 'save_to_memory' ? `<label for="memory-content-${esc(r.id)}">Review and edit the complete Markdown memory</label><textarea id="memory-content-${esc(r.id)}" data-draft="memory:${esc(r.id)}" data-initial="${esc(r.input)}" rows="16" style="margin-top:8px;min-height:240px;font-family:ui-monospace,monospace"></textarea>` : ''}
         <textarea id="comment-${esc(r.id)}" data-draft="${esc(r.id)}" rows="3" placeholder="Optional comment (included with approve or reject)" style="margin-top:8px;min-height:72px"></textarea>
         <div class="approve-actions">
-          <button class="approve" onclick="decide('${esc(x.id)}','${esc(r.id)}',true)">Approve</button>
-          <button class="danger" onclick="decide('${esc(x.id)}','${esc(r.id)}',false)">Reject</button>
+          <button class="approve" onclick="decide('${esc(x.id)}','${esc(r.id)}',true,'${esc(r.type)}')">Approve</button>
+          <button class="danger" onclick="decide('${esc(x.id)}','${esc(r.id)}',false,'${esc(r.type)}')">Reject</button>
         </div>
       </div>` : ''}
     ${manualEdit ? `
@@ -1370,15 +1374,19 @@ function renderRecovery(x) {
     ${warnings ? `<ul class="recovery-warnings">${warnings}</ul>` : ''}</div>`;
 }
 
-async function decide(execId, runId, approved) {
+async function decide(execId, runId, approved, runType) {
   const comment = (document.getElementById('comment-' + runId) || {}).value || '';
   try {
-    await api(`/executions/${encodeURIComponent(execId)}/approve`, {
+    const endpoint = runType === 'save_to_memory' ? '/save-to-memory' : '/approve';
+    const body = {run_id: runId, approved, comment, approved_by: 'web-ui'};
+    if (runType === 'save_to_memory') body.memory_content = (document.getElementById('memory-content-' + runId) || {}).value || '';
+    await api(`/executions/${encodeURIComponent(execId)}${endpoint}`, {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({run_id: runId, approved, comment, approved_by: 'web-ui'}),
+      body: JSON.stringify(body),
     });
     delete drafts[runId];
-    toast(approved ? 'Approved' : 'Rejected');
+    delete drafts['memory:' + runId];
+    toast(runType === 'save_to_memory' ? (approved ? 'Saved to memory' : 'Not saved to memory') : (approved ? 'Approved' : 'Rejected'));
   } catch (e) { toast('Error: ' + e.message); }
 }
 
@@ -2029,6 +2037,149 @@ async function showWatchers() {
     } catch (error) { if (location.hash === '#/watchers') showError(error); }
   });
   render();
+}
+
+async function showTriggers() {
+  setNav('triggers');
+  const expectedHash = location.hash;
+  $main.innerHTML = '<h2>Triggers</h2><div role="status" class="muted">Loading...</div>';
+  
+  let triggersData;
+  try {
+    triggersData = await api('/triggers', {cache: 'no-store'});
+  } catch (error) {
+    if (location.hash === expectedHash) $main.innerHTML = `<h2>Triggers</h2><div class="err-banner" role="alert">${esc(error.message)}</div>`;
+    return;
+  }
+  
+  if (location.hash !== expectedHash) return;
+  
+  const triggers = triggersData.triggers || [];
+  
+  if (triggers.length === 0) {
+    $main.innerHTML = '<h2>Triggers</h2><div class="card muted">No triggers configured. Configure triggers in <code>schedule.yaml</code> in your project directory.</div>';
+    return;
+  }
+  
+  const html = ['<h2>Triggers</h2>'];
+  
+  triggers.forEach((t, i) => {
+    const statusClass = t.status === 'active' ? 'status-active' : t.status === 'error' ? 'status-error' : 'status-inactive';
+    const statusLabel = t.status === 'active' ? '✓ Active' : t.status === 'error' ? '✗ Error' : '○ Inactive';
+    
+    let configInfo = '';
+    switch (t.type) {
+      case 'schedule':
+        configInfo = `<div class="mono">Cron: ${esc(t.cron || '—')}</div>`;
+        if (t.timezone) configInfo += `<div class="muted">Timezone: ${esc(t.timezone)}</div>`;
+        break;
+      case 'watch_directory':
+        configInfo = `<div class="mono">Directory: ${esc(t.directory || '—')}</div><div class="mono">Pattern: ${esc(t.pattern || '—')}</div>`;
+        break;
+      case 'database_poll':
+        configInfo = `<div class="mono">Database: ${esc(t.database || '—')}</div><div class="muted">Poll interval: ${t.poll_interval || 60}s</div>`;
+        break;
+      default:
+        configInfo = `<div class="muted">Type: ${esc(t.type)}</div>`;
+    }
+    
+    const lastExec = t.last_execution;
+    const nextExec = t.next_execution;
+    
+    let execInfo = '';
+    if (lastExec) {
+      const startTime = new Date(lastExec.started_at);
+      execInfo = `<div class="muted small">Last: ${startTime.toLocaleString()} (${lastExec.status})</div>`;
+    }
+    if (nextExec) {
+      const nextTime = new Date(nextExec);
+      execInfo += `<div class="muted small">Next: ${nextTime.toLocaleString()}</div>`;
+    }
+    if (t.last_error) {
+      execInfo += `<div class="err-banner small">${esc(t.last_error)}</div>`;
+    }
+    
+    const typeLabel = t.type === 'watch_directory' ? 'File Watcher' : t.type === 'database_poll' ? 'Database Poll' : t.type === 'schedule' ? 'Schedule' : t.type;
+    
+    html.push(`<div class="card">
+      <div class="topline">
+        <div>
+          <div><b>${esc(t.id)}</b> <span class="pill ${statusClass}">${statusLabel}</span></div>
+          <div class="muted">Pipeline: <code>${esc(t.pipeline)}</code></div>
+          <div class="muted">Type: ${typeLabel}</div>
+          ${configInfo}
+          ${execInfo}
+        </div>
+        <div>
+          <button class="secondary sm" data-trigger-exec="${i}" type="button">Execute</button>
+          <button class="secondary sm" data-trigger-history="${i}" type="button">History</button>
+        </div>
+      </div>
+    </div>`);
+  });
+  
+  $main.innerHTML = html.join('');
+  
+  // Add event listeners for execute buttons
+  document.querySelectorAll('[data-trigger-exec]').forEach((btn, i) => {
+    btn.addEventListener('click', async () => {
+      const trigger = triggers[i];
+      if (confirm('Execute trigger "' + trigger.id + '" now?')) {
+        try {
+          const result = await api('/triggers/' + encodeURIComponent(trigger.id) + '/execute', {method: 'POST', body: JSON.stringify({})});
+          alert('Trigger execution queued: ' + result.id);
+        } catch (err) {
+          alert('Error: ' + err.message);
+        }
+      }
+    });
+  });
+  
+  // Add event listeners for history buttons
+  document.querySelectorAll('[data-trigger-history]').forEach((btn, i) => {
+    btn.addEventListener('click', async () => {
+      const trigger = triggers[i];
+      showTriggerHistory(trigger.id);
+    });
+  });
+}
+
+async function showTriggerHistory(triggerId) {
+  const expectedHash = location.hash;
+  $main.innerHTML = '<div class="topline"><h2>Trigger: ' + esc(triggerId) + '</h2><div class="page-sub">Execution history</div><button class="secondary sm" id="back-to-triggers">← Back to Triggers</button></div><div role="status" class="muted">Loading...</div>';
+  
+  document.getElementById('back-to-triggers').addEventListener('click', showTriggers);
+  
+  let execData;
+  try {
+    execData = await api('/triggers/' + encodeURIComponent(triggerId) + '/executions?limit=20', {cache: 'no-store'});
+  } catch (error) {
+    if (location.hash === expectedHash) $main.innerHTML = '<h2>Trigger History</h2><div class="err-banner" role="alert">' + esc(error.message) + '</div><button class="secondary" onclick="showTriggers()">Back</button>';
+    return;
+  }
+  
+  if (location.hash !== expectedHash) return;
+  
+  const execs = execData.executions || [];
+  
+  if (execs.length === 0) {
+    $main.innerHTML = '<div class="topline"><h2>Trigger: ' + esc(triggerId) + '</h2><div class="page-sub">No executions</div><button class="secondary sm" onclick="showTriggers()">← Back</button></div>';
+    return;
+  }
+  
+  const rows = [];
+  execs.forEach(exec => {
+    const startTime = new Date(exec.started_at);
+    const statusClass = exec.status === 'success' ? 'status-success' : 'status-error';
+    const durationStr = exec.duration ? (exec.duration * 1000).toFixed(0) + 'ms' : '—';
+    const errorStr = exec.error ? esc(exec.error.substring(0, 50)) : '—';
+    
+    rows.push('<tr><td><code>' + esc(exec.id.substring(0, 8)) + '</code></td><td>' + startTime.toLocaleString() + '</td><td><span class="pill ' + statusClass + '">' + esc(exec.status) + '</span></td><td>' + durationStr + '</td><td>' + errorStr + '</td></tr>');
+  });
+  
+  $main.innerHTML = '<div class="topline"><h2>Trigger: ' + esc(triggerId) + '</h2><div class="page-sub">Execution history (last 20)</div><button class="secondary sm" id="back-to-triggers-2">← Back to Triggers</button></div><table><thead><tr><th>ID</th><th>Started</th><th>Status</th><th>Duration</th><th>Error</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>';
+  
+  document.getElementById('back-to-triggers-2').addEventListener('click', showTriggers);
 }
 
 async function showKnowledgeBases() {

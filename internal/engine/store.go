@@ -73,6 +73,11 @@ func (s *Store) UploadsDir() string {
 	return filepath.Join(s.stateDir, "uploads")
 }
 
+// StateDir returns the state directory path.
+func (s *Store) StateDir() string {
+	return s.stateDir
+}
+
 func (s *Store) removeUploads(ids []string) {
 	for _, id := range ids {
 		if id == "" || strings.ContainsAny(id, `/\.`) {

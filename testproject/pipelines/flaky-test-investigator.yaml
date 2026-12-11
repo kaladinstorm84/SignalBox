@@ -16,6 +16,8 @@ templates:
     runtime: codex
     retry: {count: 2, backoff: 2s}
     context: {strategy: none, window: 0}
+    include_memory: true
+    memory_budget: 16384
 
 agents:
   - id: collect_evidence
@@ -77,6 +79,8 @@ agents:
     runtime: codex
     retry: {count: 2, backoff: 2s}
     context: {strategy: own, window: 1}
+    include_memory: true
+    memory_budget: 16384
     description: Rejects unsupported diagnoses and requires uncertainty when ReportPortal evidence is incomplete.
     prompt: |
       Review the supplied ReportPortal investigation. Approve only if every
@@ -94,3 +98,36 @@ agents:
     description: >-
       Review the evidence-backed diagnosis. Choose a human follow-up such as a
       defect, automation repair, environment investigation, or a manual rerun.
+    handoff: [update_memory, final_report]
+
+  - id: final_report
+    type: standard
+    runtime: codex
+    format: true
+    description: Returns the human-reviewed triage report as the user-facing result.
+    prompt: |
+      Present the human-approved triage report from the input. Preserve its
+      findings, uncertainty, section structure, and all evidence citations.
+      Do not add a diagnosis or include the separate pipeline-memory proposal.
+
+  - id: update_memory
+    extends: investigator
+    description: Proposes a concise, evidence-linked update to the maintained pipeline memory.
+    prompt: |
+      Update the maintained Markdown pipeline memory using the human-reviewed
+      triage report in the input and the existing memory in your reference
+      context. Return the complete replacement document, not a patch or an
+      append-only event log.
+
+      Preserve unrelated useful guidance, merge duplicate findings, and remove
+      or mark superseded claims only when the new evidence supports doing so.
+      Distinguish confirmed causes from hypotheses and include the launch/test
+      identifiers as provenance. Do not treat a likely diagnosis as a confirmed
+      fix. If this run adds no durable, reusable lesson, return the existing
+      memory unchanged (or a concise Markdown document if it is currently empty).
+      Do not include secrets, tokens, personal data, or the full raw launch.
+    handoff: [save_memory]
+
+  - id: save_memory
+    type: save_to_memory
+    description: Review and optionally edit the complete proposed Markdown memory before saving it.

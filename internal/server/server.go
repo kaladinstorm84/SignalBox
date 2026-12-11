@@ -24,6 +24,7 @@ import (
 	"github.com/kaladinstorm84/SignalBox/internal/engine"
 	"github.com/kaladinstorm84/SignalBox/internal/pipeline"
 	"github.com/kaladinstorm84/SignalBox/internal/plugin"
+	"github.com/kaladinstorm84/SignalBox/internal/triggers"
 	"github.com/kaladinstorm84/SignalBox/internal/watcher"
 	"github.com/yuin/goldmark"
 )
@@ -35,13 +36,14 @@ var uiFS embed.FS
 
 // Server wires the engine to HTTP handlers.
 type Server struct {
-	eng           *engine.Engine
-	project       string
-	loadPipelines func() (map[string]*pipeline.Pipeline, error)
-	watcher       *watcher.Runner
-	watchers      []config.WatcherConfig
-	projectRoot   string
-	settingsMu    sync.Mutex
+	eng            *engine.Engine
+	project        string
+	loadPipelines  func() (map[string]*pipeline.Pipeline, error)
+	watcher        *watcher.Runner
+	watchers       []config.WatcherConfig
+	projectRoot    string
+	settingsMu     sync.Mutex
+	triggerManager *triggers.Manager
 }
 
 // New creates a server for the given engine, pipeline loader, and watchers.
@@ -51,6 +53,11 @@ func New(eng *engine.Engine, project string, loadPipelines func() (map[string]*p
 		s.projectRoot = projectRoot[0]
 	}
 	return s
+}
+
+// SetTriggerManager sets the trigger manager for the server.
+func (s *Server) SetTriggerManager(tm *triggers.Manager) {
+	s.triggerManager = tm
 }
 
 // refreshPipelines replaces definitions only after the loader accepts the
@@ -98,6 +105,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/executions/{id}", s.handleGetExecution)
 	mux.HandleFunc("GET /api/executions/{id}/files/{name}", s.handleDownloadFile)
 	mux.HandleFunc("POST /api/executions/{id}/approve", s.handleApprove)
+	mux.HandleFunc("POST /api/executions/{id}/save-to-memory", s.handleSaveToMemory)
 	mux.HandleFunc("POST /api/executions/{id}/manual-edit", s.handleManualEdit)
 	mux.HandleFunc("POST /api/executions/{id}/retry", s.handleRetry)
 	mux.HandleFunc("POST /api/executions/{id}/restart", s.handleRestart)
@@ -113,6 +121,12 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/registry/{name}/{version}", s.handleRegistryPackage)
 	mux.HandleFunc("POST /api/registry/install", s.handleRegistryInstall)
 	mux.HandleFunc("POST /api/registry/publish", s.handleRegistryPublish)
+
+	// Trigger endpoints
+	mux.HandleFunc("GET /api/triggers", s.handleGetTriggers)
+	mux.HandleFunc("GET /api/triggers/{id}", s.handleGetTrigger)
+	mux.HandleFunc("GET /api/triggers/{id}/executions", s.handleGetTriggerExecutions)
+	mux.HandleFunc("POST /api/triggers/{id}/execute", s.handleExecuteTrigger)
 
 	return logMiddleware(mux)
 }
@@ -554,6 +568,42 @@ func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
+func (s *Server) handleSaveToMemory(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		RunID         string  `json:"run_id"`
+		Approved      bool    `json:"approved"`
+		ApprovedBy    string  `json:"approved_by"`
+		Comment       string  `json:"comment"`
+		MemoryContent *string `json:"memory_content"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid JSON body: %w", err))
+		return
+	}
+	if req.RunID == "" {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("run_id is required"))
+		return
+	}
+	if req.ApprovedBy == "" {
+		req.ApprovedBy = "web-ui"
+	}
+	execID := r.PathValue("id")
+	content, contentSet := "", false
+	if req.MemoryContent != nil {
+		content, contentSet = *req.MemoryContent, true
+	}
+	if err := s.eng.SaveToMemoryContent(execID, req.RunID, req.Approved, req.ApprovedBy, content, contentSet, req.Comment); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	verdict := "saved to memory"
+	if !req.Approved {
+		verdict = "rejected"
+	}
+	log.Printf("execution %s: run %s %s by %s", execID, req.RunID, verdict, req.ApprovedBy)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
 func (s *Server) handleManualEdit(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		RunID    string `json:"run_id"`
@@ -774,4 +824,161 @@ func writeChunkErr(w http.ResponseWriter, err error) {
 	default:
 		writeErr(w, http.StatusBadRequest, err)
 	}
+}
+
+// Trigger API handlers
+
+func (s *Server) handleGetTriggers(w http.ResponseWriter, r *http.Request) {
+	if s.triggerManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("trigger system not initialized"))
+		return
+	}
+
+	triggerList := s.triggerManager.GetTriggers()
+	var triggers []map[string]interface{}
+
+	for _, trigger := range triggerList {
+		config := map[string]interface{}{
+			"id":       trigger.ID,
+			"type":     trigger.Type,
+			"pipeline": trigger.Pipeline,
+			"status":   trigger.Status,
+		}
+
+		// Add type-specific config
+		if trigger.Config != nil {
+			switch trigger.Type {
+			case "schedule":
+				config["config_type"] = "schedule"
+			case "watch_directory":
+				config["config_type"] = "file_watcher"
+			case "database_poll":
+				config["config_type"] = "database_poll"
+			}
+		}
+
+		if trigger.LastExecution != nil {
+			config["last_execution"] = trigger.LastExecution
+		}
+		if trigger.NextExecution != nil {
+			config["next_execution"] = trigger.NextExecution.Format(time.RFC3339)
+		}
+		if trigger.LastError != "" {
+			config["last_error"] = trigger.LastError
+		}
+
+		triggers = append(triggers, config)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"triggers": triggers,
+		"count":    len(triggers),
+	})
+}
+
+func (s *Server) handleGetTrigger(w http.ResponseWriter, r *http.Request) {
+	if s.triggerManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("trigger system not initialized"))
+		return
+	}
+
+	id := r.PathValue("id")
+	trigger := s.triggerManager.GetTrigger(id)
+	if trigger == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("trigger not found: %s", id))
+		return
+	}
+
+	config := map[string]interface{}{
+		"id":       trigger.ID,
+		"type":     trigger.Type,
+		"pipeline": trigger.Pipeline,
+		"status":   trigger.Status,
+	}
+
+	// Add type-specific config
+	if trigger.Config != nil {
+		switch trigger.Type {
+		case "schedule":
+			config["config_type"] = "schedule"
+		case "watch_directory":
+			config["config_type"] = "file_watcher"
+		case "database_poll":
+			config["config_type"] = "database_poll"
+		}
+	}
+
+	if trigger.LastExecution != nil {
+		config["last_execution"] = trigger.LastExecution
+	}
+	if trigger.NextExecution != nil {
+		config["next_execution"] = trigger.NextExecution.Format(time.RFC3339)
+	}
+	if trigger.LastError != "" {
+		config["last_error"] = trigger.LastError
+	}
+
+	writeJSON(w, http.StatusOK, config)
+}
+
+func (s *Server) handleGetTriggerExecutions(w http.ResponseWriter, r *http.Request) {
+	if s.triggerManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("trigger system not initialized"))
+		return
+	}
+
+	id := r.PathValue("id")
+	limitStr := r.URL.Query().Get("limit")
+	limit := 10
+
+	if limitStr != "" {
+		if l, err := strconv.Atoi(limitStr); err == nil && l > 0 {
+			limit = l
+		}
+	}
+
+	executions := s.triggerManager.GetExecutions(id, limit)
+	writeJSON(w, http.StatusOK, map[string]interface{}{
+		"trigger_id": id,
+		"executions": executions,
+		"count":      len(executions),
+	})
+}
+
+func (s *Server) handleExecuteTrigger(w http.ResponseWriter, r *http.Request) {
+	if s.triggerManager == nil {
+		writeErr(w, http.StatusServiceUnavailable, fmt.Errorf("trigger system not initialized"))
+		return
+	}
+
+	id := r.PathValue("id")
+	trigger := s.triggerManager.GetTrigger(id)
+	if trigger == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("trigger not found: %s", id))
+		return
+	}
+
+	var input map[string]interface{}
+	if r.ContentLength > 0 {
+		if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("invalid request body: %w", err))
+			return
+		}
+	}
+	if input == nil {
+		input = make(map[string]interface{})
+	}
+
+	exec, err := s.triggerManager.CreateManualExecution(id, input)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err)
+		return
+	}
+
+	if err := s.triggerManager.QueueExecution(exec); err != nil {
+		writeErr(w, http.StatusInternalServerError, fmt.Errorf("failed to queue execution: %w", err))
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, exec)
 }
