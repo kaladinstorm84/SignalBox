@@ -37,9 +37,10 @@ type Trigger struct {
 	LastExecution *TriggerExecution      `yaml:"-"`
 	NextExecution *time.Time             `yaml:"-"`
 	LastError     string                 `yaml:"-"`
-	Config        interface{}            `yaml:"-"` // Type-specific config
-	CreatedAt     time.Time              `yaml:"-"`
-	UpdatedAt     time.Time              `yaml:"-"`
+	pollError     string
+	Config        interface{} `yaml:"-"` // Type-specific config
+	CreatedAt     time.Time   `yaml:"-"`
+	UpdatedAt     time.Time   `yaml:"-"`
 }
 
 // ScheduleConfig is the configuration for schedule-based triggers.

@@ -1,0 +1,22 @@
+name: control-centre
+description: A mock pipeline for testing the control-centre UI.
+entry: start
+agents:
+  - id: start
+    type: standard
+    runtime: mock
+    prompt: Process the input.
+    handoff: [review, analysis]
+  - id: review
+    type: approval
+    reject-to: start
+    handoff: [finish]
+  - id: analysis
+    type: standard
+    runtime: mock
+    prompt: Analyze the input.
+    handoff: [finish]
+  - id: finish
+    type: standard
+    runtime: mock
+    prompt: Complete the work.

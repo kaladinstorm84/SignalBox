@@ -2,6 +2,8 @@ package triggers
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
@@ -59,7 +61,67 @@ func (m *Manager) Load() error {
 	}
 
 	m.triggers = triggers
+	for _, t := range triggers {
+		if t.IsEnabled() {
+			m.checkSourcePath(t)
+		}
+	}
 	return nil
+}
+
+func (m *Manager) checkSourcePath(t *Trigger) {
+	switch cfg := t.Config.(type) {
+	case *FileWatcherConfig:
+		t.pollError = checkPath(m.resolvePath(cfg.Directory), true)
+	case *DatabasePollConfig:
+		t.pollError = checkPath(m.resolvePath(cfg.Database), false)
+	}
+}
+
+func (m *Manager) resolvePath(path string) string {
+	if path == "" || filepath.IsAbs(path) || path == ":memory:" {
+		return path
+	}
+	return filepath.Join(m.projectRoot, path)
+}
+
+func checkPath(path string, directory bool) string {
+	kind := "database file"
+	if directory {
+		kind = "watch directory"
+	} else if path == ":memory:" {
+		return ""
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Sprintf("Cannot access %s: %v", kind, err)
+	}
+	if directory && !info.IsDir() || !directory && !info.Mode().IsRegular() {
+		return fmt.Sprintf("Expected a %s at %s", kind, path)
+	}
+	return ""
+}
+
+// Poll health is independent of pipeline results: recovery must not mask a failed run.
+func (m *Manager) setPollError(id, message string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if t := m.triggers[id]; t != nil {
+		t.pollError = message
+	}
+}
+
+func (t *Trigger) snapshot() *Trigger {
+	if t == nil {
+		return nil
+	}
+	copy := *t
+	if !t.IsEnabled() {
+		copy.Status, copy.NextExecution = StatusInactive, nil
+	} else if t.pollError != "" {
+		copy.Status, copy.LastError = StatusError, t.pollError
+	}
+	return &copy
 }
 
 // GetTriggers returns all loaded triggers.
@@ -70,7 +132,7 @@ func (m *Manager) GetTriggers() map[string]*Trigger {
 	// Return a copy to prevent external modification
 	result := make(map[string]*Trigger)
 	for id, trigger := range m.triggers {
-		result[id] = trigger
+		result[id] = trigger.snapshot()
 	}
 	return result
 }
@@ -79,7 +141,7 @@ func (m *Manager) GetTriggers() map[string]*Trigger {
 func (m *Manager) GetTrigger(triggerID string) *Trigger {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
-	return m.triggers[triggerID]
+	return m.triggers[triggerID].snapshot()
 }
 
 // QueueExecution queues a trigger execution for processing.
@@ -231,22 +293,22 @@ func (m *Manager) Close() error {
 // SetTriggerEnabled enables or disables a trigger and persists to triggers.yaml.
 func (m *Manager) SetTriggerEnabled(triggerID string, enabled bool) error {
 	m.mu.Lock()
+	defer m.mu.Unlock()
 	trigger := m.triggers[triggerID]
 	if trigger == nil {
-		m.mu.Unlock()
 		return fmt.Errorf("trigger not found: %s", triggerID)
 	}
 
+	previous := trigger.Enabled
 	trigger.Enabled = &enabled
-	trigger.UpdatedAt = time.Now()
-
-	// Save to file
 	if err := m.loader.Save(m.triggers); err != nil {
-		m.mu.Unlock()
+		trigger.Enabled = previous
 		return fmt.Errorf("failed to save trigger: %w", err)
 	}
-
-	m.mu.Unlock()
+	trigger.UpdatedAt = time.Now()
+	if enabled {
+		m.checkSourcePath(trigger)
+	}
 	return nil
 }
 

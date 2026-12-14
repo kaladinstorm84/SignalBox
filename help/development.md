@@ -9,6 +9,23 @@ go build ./...
 go test ./...
 ```
 
+### Browser UI tests
+
+The Playwright suite requires Go, Node.js 20 or later, and npm. From the
+repository root:
+
+```bash
+npm ci
+npx playwright install chromium
+npm run test:ui
+```
+
+The tests build SignalBox and run it against a temporary project with a mock
+runtime; they do not use or modify your existing SignalBox project. They cover
+dashboard navigation and filters, pipeline diagrams and approval signals, and
+scrolling in a narrow desktop window. Tests run in desktop Chromium against
+loopback. Traces for failures are saved in `test-results/`.
+
 Layout:
 
 - `cmd/signalbox` — CLI entry point

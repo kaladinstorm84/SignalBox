@@ -94,14 +94,14 @@ Build status: ✅ **SUCCESS** - No errors
 
 ## Documentation
 
-Complete user documentation available in [help/variables.md](help/variables.md):
+Complete user documentation available in [help/variables.md](../../../help/variables.md):
 - Precedence explanation
 - Examples at all three levels
 - Usage in code nodes (Python, JavaScript, PowerShell)
 - Common use cases
 - Multi-level configuration example
 
-Example in [testproject/signalbox.yaml](testproject/signalbox.yaml):
+Example in [testproject/signalbox.yaml](../../../testproject/signalbox.yaml):
 ```yaml
 # Project-level environment variables
 variables:
@@ -216,7 +216,7 @@ The variable merging happens automatically with proper precedence. No additional
 ## See Also
 
 - [VARIABLES_IMPLEMENTATION.md](VARIABLES_IMPLEMENTATION.md) - Detailed technical verification
-- [help/variables.md](help/variables.md) - User documentation with examples
+- [help/variables.md](../../../help/variables.md) - User documentation with examples
 - [IMPLEMENTATION_NOTES.md](IMPLEMENTATION_NOTES.md) - Technical implementation details
 - [FEATURE_SUMMARY.md](FEATURE_SUMMARY.md) - Quick reference summary
 

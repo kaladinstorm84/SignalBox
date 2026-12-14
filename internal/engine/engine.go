@@ -381,6 +381,7 @@ func (eng *Engine) Approve(execID, runID string, approved bool, approvedBy, comm
 		return fmt.Errorf("no pending approval %q in execution %q", runID, execID)
 	}
 	delete(le.approvals, runID)
+	eng.resumeGateLocked(le, runID)
 	ch <- approvalDecision{approved: approved, approvedBy: approvedBy, comment: comment}
 	eng.mu.Unlock()
 	return nil
@@ -406,6 +407,7 @@ func (eng *Engine) SubmitManualEdit(execID, runID, output, editedBy string) erro
 		return fmt.Errorf("execution %q is already finished (%s)", le.exec.ID, le.exec.Status)
 	}
 	delete(le.manualEdits, runID)
+	eng.resumeGateLocked(le, runID)
 	ch <- manualEditDecision{output: output, editedBy: editedBy}
 	return nil
 }
@@ -437,6 +439,7 @@ func (eng *Engine) SaveToMemoryContent(execID, runID string, approved bool, appr
 		return fmt.Errorf("no pending memory approval %q in execution %q", runID, execID)
 	}
 	delete(le.memoryApprovals, runID)
+	eng.resumeGateLocked(le, runID)
 	result := make(chan error, 1)
 	ch <- memoryApprovalDecision{
 		approved: approved, approvedBy: approvedBy, comment: comment,
@@ -471,14 +474,13 @@ func (eng *Engine) ResolveFailure(execID, runID string, retry bool) error {
 		return fmt.Errorf("no failed run %q awaiting retry in execution %q", runID, execID)
 	}
 	delete(le.retries, runID)
+	pending.run.endWait()
+	pending.run.Status = pending.resume
 	if retry {
-		// Update state here, not in the waiting goroutine, so callers never
-		// observe a stale waiting_retry status after a successful Retry.
-		pending.run.Status = pending.resume
 		pending.run.Error = ""
 		pending.run.Retries++
-		eng.persistLocked(le)
 	}
+	eng.persistLocked(le)
 	pending.ch <- retry
 	return nil
 }
@@ -1021,10 +1023,35 @@ func (eng *Engine) runNode(le *liveExec, run *NodeRun, node *pipeline.Node, octx
 	eng.finishRunOK(le, run, node, out, octx, "")
 }
 
+func (run *NodeRun) endWait() {
+	if run.waitStarted.IsZero() {
+		return
+	}
+	ms := float64(time.Since(run.waitStarted)) / float64(time.Millisecond)
+	if run.WaitMS != nil {
+		ms += *run.WaitMS
+	}
+	run.WaitMS = &ms
+	run.waitStarted = time.Time{}
+}
+
+// Clear the wait before acknowledging the decision, not when the worker wakes.
+func (eng *Engine) resumeGateLocked(le *liveExec, id string) {
+	for _, run := range le.exec.Runs {
+		if run.ID == id {
+			run.endWait()
+			run.Status = StatusRunning
+			eng.persistLocked(le)
+			return
+		}
+	}
+}
+
 func (eng *Engine) runApproval(le *liveExec, run *NodeRun, node *pipeline.Node, octx *stageState) {
 	eng.mu.Lock()
 	now := time.Now().UTC()
 	run.Status = StatusWaitingApproval
+	run.waitStarted = now
 	run.StartedAt = &now
 	ch := make(chan approvalDecision, 1)
 	le.approvals[run.ID] = ch
@@ -1037,6 +1064,7 @@ func (eng *Engine) runApproval(le *liveExec, run *NodeRun, node *pipeline.Node, 
 	case <-le.ctx.Done():
 		eng.mu.Lock()
 		delete(le.approvals, run.ID)
+		run.endWait()
 		if !run.Status.Terminal() {
 			run.Status = StatusCanceled
 			finished := time.Now().UTC()
@@ -1072,6 +1100,7 @@ func (eng *Engine) runSaveToMemory(le *liveExec, run *NodeRun, node *pipeline.No
 	eng.mu.Lock()
 	now := time.Now().UTC()
 	run.Status = StatusWaitingApproval
+	run.waitStarted = now
 	run.StartedAt = &now
 	if run.MemoryVersion == "" {
 		run.MemoryVersion = memoryVersion(le.memorySnapshot)
@@ -1093,6 +1122,7 @@ func (eng *Engine) runSaveToMemory(le *liveExec, run *NodeRun, node *pipeline.No
 		default:
 			eng.mu.Lock()
 			delete(le.memoryApprovals, run.ID)
+			run.endWait()
 			if !run.Status.Terminal() {
 				run.Status = StatusCanceled
 				finished := time.Now().UTC()
@@ -1281,6 +1311,7 @@ func (eng *Engine) runManualEdit(le *liveExec, run *NodeRun, node *pipeline.Node
 	eng.mu.Lock()
 	now := time.Now().UTC()
 	run.Status = StatusWaitingManualEdit
+	run.waitStarted = now
 	run.StartedAt = &now
 	if le.manualEdits == nil {
 		le.manualEdits = map[string]chan manualEditDecision{}
@@ -1299,6 +1330,7 @@ func (eng *Engine) runManualEdit(le *liveExec, run *NodeRun, node *pipeline.Node
 	case <-le.ctx.Done():
 		eng.mu.Lock()
 		delete(le.manualEdits, run.ID)
+		run.endWait()
 		if !run.Status.Terminal() {
 			run.Status = StatusCanceled
 			finished := time.Now().UTC()
@@ -2160,6 +2192,7 @@ func (eng *Engine) invokeWithRetries(le *liveExec, run *NodeRun, policy *pipelin
 		}
 		pending := &pendingRetry{run: run, resume: run.Status, ch: make(chan bool, 1)}
 		run.Status = StatusWaitingRetry
+		run.waitStarted = time.Now()
 		run.Error = err.Error()
 		log.Printf("execution %s: node %s run %s call failed; awaiting manual retry: %v",
 			le.exec.ID, run.NodeID, run.ID, err)
@@ -2173,6 +2206,7 @@ func (eng *Engine) invokeWithRetries(le *liveExec, run *NodeRun, policy *pipelin
 		case <-le.ctx.Done():
 			eng.mu.Lock()
 			delete(le.retries, run.ID)
+			run.endWait()
 			eng.mu.Unlock()
 			return "", err
 		}
@@ -2205,10 +2239,47 @@ func (eng *Engine) cancelOrchRun(le *liveExec, oi *orchInstance) {
 
 // --- helpers ---
 
+// Human decisions take precedence over parallel work, including surfaced
+// child decisions. Never replace a terminal outcome as workers wind down.
+func (le *liveExec) activityStatus() Status {
+	if le.exec.Status.Terminal() {
+		return le.exec.Status
+	}
+	approval := len(le.approvals)+len(le.memoryApprovals) > 0
+	edit := len(le.manualEdits) > 0
+	retry := len(le.retries) > 0
+	for _, child := range le.children {
+		switch child.exec.Status {
+		case StatusWaitingApproval:
+			approval = true
+		case StatusWaitingManualEdit:
+			edit = true
+		case StatusWaitingRetry:
+			retry = true
+		}
+	}
+	switch {
+	case approval:
+		return StatusWaitingApproval
+	case edit:
+		return StatusWaitingManualEdit
+	case retry:
+		return StatusWaitingRetry
+	default:
+		return StatusRunning
+	}
+}
+
 // persistLocked saves under eng.mu and evicts completed executions only after
 // a successful save. Owned-write failures fence the engine rather than letting
 // work proceed with state that its controlling process cannot observe.
 func (eng *Engine) persistLocked(le *liveExec) {
+	le.exec.Status = le.activityStatus()
+	if link := le.exec.Parent; link != nil {
+		if parent := eng.execs[link.Execution]; parent != nil && parent.activityStatus() != parent.exec.Status {
+			eng.persistLocked(parent)
+		}
+	}
 	if eng.persistError != nil {
 		return
 	}

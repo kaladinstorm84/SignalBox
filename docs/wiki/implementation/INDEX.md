@@ -79,10 +79,10 @@ For the architecture behind these features, see:
 
 ## Related Features
 
-- **[Variables](../features/variables.md)** — Template and reference data
-- **[Structured Output](../features/structured-output.md)** — Validate results
-- **[Pipeline Chaining](../features/pipeline-chaining.md)** — Link pipelines
-- **[Sessions](../features/sessions.md)** — Track execution state
+- **[Variables](../../../help/variables.md)** — Template and reference data
+- **[Structured Output](../../../help/structured-output.md)** — Validate results
+- **[Pipeline Chaining](../../../help/pipeline-chaining.md)** — Link pipelines
+- **[Sessions](../../../help/sessions.md)** — Track execution state
 
 ---
 
@@ -321,10 +321,10 @@ Track these metrics to optimize your pipelines:
 
 ## 📖 Learning Path
 
-1. **New to auto-revision?** Start with [README_AUTO_REVISION.md](./README_AUTO_REVISION.md)
+1. **New to auto-revision?** Start with the [overview](AUTO_REVISION.md)
 2. **Need YAML syntax?** See [AUTO_REVISION_GUIDE.md](./AUTO_REVISION_GUIDE.md)
-3. **Want detailed examples?** Read [EXAMPLE_AUTO_REVISION.md](./EXAMPLE_AUTO_REVISION.md)
-4. **Understand the flow?** Study [ARCHITECTURE_DIAGRAMS.md](./ARCHITECTURE_DIAGRAMS.md)
+3. **Want detailed examples?** Read the [worked example](AUTO_REVISION_EXAMPLE.md)
+4. **Understand the flow?** Study the [architecture diagrams](../architecture/DIAGRAMS.md)
 5. **Build your pipeline:** Use example as template
 
 ## 🚨 Common Issues
@@ -348,7 +348,7 @@ Track these metrics to optimize your pipelines:
 
 Before deploying to production:
 
-- [ ] Read [README_AUTO_REVISION.md](./README_AUTO_REVISION.md)
+- [ ] Read the [auto-revision overview](AUTO_REVISION.md)
 - [ ] Reviewed [AUTO_REVISION_GUIDE.md](./AUTO_REVISION_GUIDE.md) for YAML
 - [ ] Ran example pipeline successfully
 - [ ] Customized example for your use case
@@ -397,9 +397,9 @@ See individual documentation files for details.
 
 ## Next Steps
 
-1. **Start Here:** Read [README_AUTO_REVISION.md](./README_AUTO_REVISION.md)
+1. **Start Here:** Read the [auto-revision overview](AUTO_REVISION.md)
 2. **Run the Example:** Execute the content-review-with-auto-revision pipeline
-3. **Study the Details:** Review [EXAMPLE_AUTO_REVISION.md](./EXAMPLE_AUTO_REVISION.md)
+3. **Study the Details:** Review the [worked example](AUTO_REVISION_EXAMPLE.md)
 4. **Build Your Own:** Create a pipeline for your use case
 5. **Monitor Results:** Track success rates and optimize
 

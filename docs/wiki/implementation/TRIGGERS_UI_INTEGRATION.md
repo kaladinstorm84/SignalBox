@@ -84,24 +84,15 @@ triggers:
 
 ## Menu Navigation Order
 
-Current navigation order (left to right on desktop, top to bottom on mobile):
-1. Dashboard (yellow lever)
-2. New Run (red lever)
-3. Pipelines (black lever)
-4. Executions (black lever)
-5. Knowledge (black lever)
-6. Schema (blue lever)
-7. Registry (blue lever)
-8. Watchers (yellow lever)
-9. **Triggers (green lever)** ← NEW
-10. Settings (white lever)
+In the local desktop UI, **Triggers** sits between **Watchers** and
+**Settings**. Navigation moves above the content in narrow windows.
 
 ## Testing
 
 To verify the menu link works:
 
 1. Start SignalBox server
-2. Open web UI in browser (typically `http://127.0.0.1:8080`)
+2. Open the desktop browser on the same computer (typically `http://127.0.0.1:8484`)
 3. Click "Triggers" in the navigation menu
 4. Should display the triggers information page
 

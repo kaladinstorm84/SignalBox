@@ -139,7 +139,7 @@ func cmdInit(args []string) error {
 		fmt.Printf("create %s\n", rel(abs, path))
 	}
 	fmt.Printf("\nProject %q initialised.\n", project)
-	fmt.Println("The default pipeline requires Python 3 as python on PATH; no AI credentials are needed.")
+	fmt.Println("The default pipeline requires Python 3 as python or python3 on PATH; no AI credentials are needed.")
 	fmt.Println("Next steps:")
 	fmt.Println("  signalbox validate        # check the config and pipelines")
 	fmt.Println("  signalbox serve           # open the web UI")

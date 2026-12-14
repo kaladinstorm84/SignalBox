@@ -239,7 +239,7 @@ Configured in `signalbox.yaml` and referenced by name from agents:
 | `claude` | `claude -p "<prompt>"` (local CLI). |
 | `copilot` | `copilot -p "<prompt>"` (local CLI). |
 | `cli` | Any custom command; prompt via final argument or stdin (`prompt_mode`). |
-| `mock` | Deterministic echo for demos and tests. |
+| `mock` | Deterministic echo for demos and tests. The starter writer returns a short sample draft for human review. |
 
 The CLI presets just set a default command/args — everything (command, args,
 prompt delivery, timeout) is overridable per runtime.

@@ -185,6 +185,9 @@ agents:
 		t.Fatal(err)
 	}
 	waitFor(t, "surfaced approval", func() bool { return len(eng.WaitingApprovals(id)) == 1 })
+	if e, err := eng.Get(id); err != nil || e.Status != StatusWaitingApproval {
+		t.Fatalf("parent waiting for child approval: %+v, %v", e, err)
+	}
 	surfaced := eng.SurfacedRuns(id)
 	if len(surfaced) != 1 || surfaced[0].Run.NodeID != "signoff" || surfaced[0].Pipeline != "review" {
 		t.Fatalf("surfaced = %+v", surfaced)

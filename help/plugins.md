@@ -32,7 +32,7 @@ codes:
 ```
 
 Supported languages are `python`, `javascript` (Node.js), and `powershell`.
-Install the corresponding interpreter (`python`, `node`, or `powershell`) on
+Install the corresponding interpreter (`python` or `python3`, `node`, or `powershell`) on
 `PATH`, along with any dependencies. SignalBox does not install dependencies
 or run installation hooks.
 

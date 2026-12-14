@@ -169,8 +169,11 @@ type NodeRun struct {
 	// Files records the uploaded files delivered to the run.
 	Files *RunFiles `json:"files,omitempty"`
 
-	StartedAt  *time.Time `json:"started_at,omitempty"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	// WaitMS accumulates resolved human waits, including repeated manual retries.
+	WaitMS      *float64 `json:"wait_ms,omitempty"`
+	waitStarted time.Time
+	StartedAt   *time.Time `json:"started_at,omitempty"`
+	FinishedAt  *time.Time `json:"finished_at,omitempty"`
 }
 
 // CallAttempt records the settings actually used for an AI call, including

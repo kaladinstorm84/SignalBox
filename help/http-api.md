@@ -4,6 +4,14 @@
 
 ## HTTP API
 
+There is no server-wide cross-site write filter. Some endpoints, including
+settings and pipeline file updates, check the request origin individually.
+
+Unknown pipeline names return HTTP 400 before a worker is launched.
+Execution `status` reflects pending decisions, in order:
+`waiting_approval`, `waiting_manual_edit`, `waiting_retry`. Other branches
+can continue while a decision is pending.
+
 | Method & path | Purpose |
 |---------------|---------|
 | `GET /api/meta` | Project name and `uploads` limits (`max_bytes`, `max_files`, `allowed_extensions`) |
@@ -23,6 +31,7 @@
 | `GET /api/settings` | Project configuration YAML and file version |
 | `PUT /api/settings` | Validate and save project YAML: `{"content": "...", "version": "..."}` |
 | `GET /api/watchers` | Saved watcher configuration and settings file version; not live status |
+| `GET /api/triggers` / `GET /api/triggers/{id}` | Trigger list or detail with `enabled`, `status`, `last_error` on failure and type-specific settings: `cron` and `timezone`, `directory` and `pattern`, `database`, or `method` and `url`. Poll intervals are in seconds (`poll_interval`). URLs omit credentials, query strings and fragments. |
 | `PUT /api/watchers` | Replace the watcher list using `{"version": "...", "watchers": [...]}`; each entry has `name`, `command`, `args` (string array), `interval`, `timeout_seconds`, `pipeline`, and `original_name` (the name returned by GET, or empty for a new watcher). Omitted entries are deleted. Rejects stale versions; restart the server to apply changes. |
 | `GET /api/executions?page=1&page_size=20` | Paginated execution summaries (newest first); page sizes are multiples of 10 from 10 to 100. Returns `executions`, `page`, `page_size`, `total`, and `total_pages`. Child executions of pipeline nodes carry `parent` (the parent execution ID). |
 | `POST /api/executions` | Start a run: `{"pipeline": "default", "input": "...", "params": {"topic": "..."}}` (`params` optional; 400 if invalid). To attach files send `multipart/form-data` with `pipeline`, `input`, `params` (a JSON string) and one `file` part per file |
@@ -65,7 +74,10 @@ The existing global dashboard fields (`active_agents`, `in_progress`,
   `statuses`, `success_rate`, `failure_rate`, `retried`, `retry_rate`,
   `recovered`, `call_attempts`, `failed_calls`, `call_failure_rate`,
   `completed_per_hour`, and `duration`.
-- `duration`: `samples`, `average_ms`, `median_ms`, and `p95_ms` (nearest rank).
+- `duration` (elapsed), `agent_duration` (sum of finished calls, including
+  retries), and `wait_duration` (recorded decision waits) each report
+  `samples`, `average_ms`, `median_ms`, and `p95_ms` (nearest rank).
+  Parallel intervals can overlap, so these sums need not equal elapsed time.
   Untimed/invalid records remain in outcomes but not duration samples.
 - `pipelines`: sorted top-level outcome metrics per pipeline, plus `pipeline`
   and `last_failure` (finish time if recorded, otherwise creation time).

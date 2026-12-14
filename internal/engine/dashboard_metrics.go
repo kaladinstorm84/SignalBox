@@ -6,6 +6,8 @@ import (
 	"math"
 	"sort"
 	"time"
+
+	"github.com/kaladinstorm84/SignalBox/internal/pipeline"
 )
 
 // DashboardOptions selects the creation-time cohort used by analytics.
@@ -50,6 +52,8 @@ type OutcomeMetrics struct {
 	CallFailureRate  *float64        `json:"call_failure_rate"`
 	CompletedPerHour *float64        `json:"completed_per_hour"`
 	Duration         DurationMetrics `json:"duration"`
+	WaitDuration     DurationMetrics `json:"wait_duration"`
+	AgentDuration    DurationMetrics `json:"agent_duration"`
 }
 
 type PipelineMetrics struct {
@@ -64,9 +68,11 @@ type DailyMetrics struct {
 }
 
 type NodeMetrics struct {
-	Pipeline string          `json:"pipeline"`
-	Node     string          `json:"node"`
-	Duration DurationMetrics `json:"duration"`
+	Pipeline      string          `json:"pipeline"`
+	Node          string          `json:"node"`
+	Duration      DurationMetrics `json:"duration"`
+	WaitDuration  DurationMetrics `json:"wait_duration"`
+	AgentDuration DurationMetrics `json:"agent_duration"`
 }
 
 type ActiveDuration struct {
@@ -90,13 +96,14 @@ type DashboardAnalytics struct {
 }
 
 type metricRun struct {
-	NodeID      string     `json:"node_id"`
-	ReusedFrom  string     `json:"reused_from"`
-	Retries     int        `json:"retries"`
-	Attempts    int        `json:"attempts"`
-	FailedCalls int        `json:"failed_calls"`
-	StartedAt   *time.Time `json:"started_at"`
-	FinishedAt  *time.Time `json:"finished_at"`
+	Type       pipeline.NodeType `json:"type"`
+	WaitMS     *float64          `json:"wait_ms"`
+	Calls      []CallAttempt     `json:"calls"`
+	NodeID     string            `json:"node_id"`
+	ReusedFrom string            `json:"reused_from"`
+	Retries    int               `json:"retries"`
+	StartedAt  *time.Time        `json:"started_at"`
+	FinishedAt *time.Time        `json:"finished_at"`
 }
 
 type metricExecution struct {
@@ -115,13 +122,17 @@ func (s *Store) dashboardExecutions(since time.Time, pipeline string) ([]metricE
 		json_extract(payload, '$.finished_at'),
 		(SELECT json_group_array(json_object(
 			'node_id', json_extract(r.value, '$.node_id'),
+			'type', json_extract(r.value, '$.type'),
+			'wait_ms', json_extract(r.value, '$.wait_ms'),
 			'reused_from', json_extract(r.value, '$.reused_from'),
 			'retries', COALESCE(json_extract(r.value, '$.retries'), 0),
 			'started_at', json_extract(r.value, '$.started_at'),
 			'finished_at', json_extract(r.value, '$.finished_at'),
-			'attempts', (SELECT COUNT(*) FROM json_each(r.value, '$.call_attempts')),
-			'failed_calls', (SELECT COUNT(*) FROM json_each(r.value, '$.call_attempts') a
-				WHERE COALESCE(json_extract(a.value, '$.error'), '') != '')
+			'calls', (SELECT json_group_array(json_object(
+				'started_at', json_extract(a.value, '$.started_at'),
+				'finished_at', json_extract(a.value, '$.finished_at'),
+				'error', CASE WHEN COALESCE(json_extract(a.value, '$.error'), '') != '' THEN 'failed' ELSE '' END
+			)) FROM json_each(r.value, '$.call_attempts') a)
 		)) FROM json_each(payload, '$.runs') r)
 		FROM executions WHERE 1=1`
 	var args []any
@@ -173,12 +184,7 @@ func executionMetrics(e *Execution) metricExecution {
 	}
 	for _, r := range e.Runs {
 		n := metricRun{NodeID: r.NodeID, ReusedFrom: r.ReusedFrom, Retries: r.Retries,
-			StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Attempts: len(r.CallAttempts)}
-		for _, a := range r.CallAttempts {
-			if a.Error != "" {
-				n.FailedCalls++
-			}
-		}
+			StartedAt: r.StartedAt, FinishedAt: r.FinishedAt, Calls: r.CallAttempts, Type: r.Type, WaitMS: r.WaitMS}
 		m.Runs = append(m.Runs, n)
 	}
 	return m
@@ -186,7 +192,43 @@ func executionMetrics(e *Execution) metricExecution {
 
 type outcomeAccumulator struct {
 	OutcomeMetrics
-	durations []float64
+	durations     []float64
+	waits, agents []float64
+}
+
+// Sum recorded work, not elapsed minus waits: parallel calls and waits can
+// overlap. Missing timing data is not a zero-duration observation.
+type workTimes struct {
+	wait, agent       float64
+	hasWait, hasAgent bool
+}
+
+func (w *workTimes) add(r metricRun) {
+	if r.WaitMS != nil && *r.WaitMS >= 0 {
+		w.wait += *r.WaitMS
+		w.hasWait = true
+	} else if r.WaitMS == nil && (r.Type == pipeline.TypeApproval || r.Type == pipeline.TypeManualEdit || r.Type == pipeline.TypeSaveToMemory) &&
+		r.StartedAt != nil && r.FinishedAt != nil && !r.FinishedAt.Before(*r.StartedAt) {
+		// Legacy gates predate explicit wait tracking.
+		w.wait += float64(r.FinishedAt.Sub(*r.StartedAt)) / float64(time.Millisecond)
+		w.hasWait = true
+	}
+	for _, call := range r.Calls {
+		if !call.StartedAt.IsZero() && call.FinishedAt != nil && !call.FinishedAt.Before(call.StartedAt) {
+			w.agent += float64(call.FinishedAt.Sub(call.StartedAt)) / float64(time.Millisecond)
+			w.hasAgent = true
+		}
+	}
+}
+
+func (a *outcomeAccumulator) addTimes(elapsed time.Duration, w workTimes) {
+	a.durations = append(a.durations, float64(elapsed)/float64(time.Millisecond))
+	if w.hasWait {
+		a.waits = append(a.waits, w.wait)
+	}
+	if w.hasAgent {
+		a.agents = append(a.agents, w.agent)
+	}
 }
 
 func (a *outcomeAccumulator) add(e metricExecution) {
@@ -197,18 +239,24 @@ func (a *outcomeAccumulator) add(e metricExecution) {
 	a.Statuses[e.Status]++
 	if e.Status.Terminal() {
 		a.Terminal++
-		if e.FinishedAt != nil && !e.FinishedAt.Before(e.CreatedAt) {
-			a.durations = append(a.durations, float64(e.FinishedAt.Sub(e.CreatedAt))/float64(time.Millisecond))
-		}
 	}
+	var times workTimes
 	retried := false
 	for _, r := range e.Runs {
 		if r.ReusedFrom != "" {
 			continue
 		}
 		retried = retried || r.Retries > 0
-		a.CallAttempts += r.Attempts
-		a.FailedCalls += r.FailedCalls
+		times.add(r)
+		a.CallAttempts += len(r.Calls)
+		for _, call := range r.Calls {
+			if call.Error != "" {
+				a.FailedCalls++
+			}
+		}
+	}
+	if e.Status.Terminal() && e.FinishedAt != nil && !e.FinishedAt.Before(e.CreatedAt) {
+		a.addTimes(e.FinishedAt.Sub(e.CreatedAt), times)
 	}
 	if retried {
 		a.Retried++
@@ -255,6 +303,8 @@ func (a *outcomeAccumulator) finish(hours float64) OutcomeMetrics {
 	a.RetryRate = percentage(a.Retried, a.Total)
 	a.CallFailureRate = percentage(a.FailedCalls, a.CallAttempts)
 	a.Duration = durations(a.durations)
+	a.WaitDuration = durations(a.waits)
+	a.AgentDuration = durations(a.agents)
 	if hours > 0 {
 		rate := float64(a.Statuses[StatusCompleted]) / hours
 		a.CompletedPerHour = &rate
@@ -325,7 +375,7 @@ func (eng *Engine) dashboardAnalytics(o DashboardOptions, now time.Time) (Dashbo
 	pipelines := make(map[string]*outcomeAccumulator)
 	failures := make(map[string]time.Time)
 	days := make(map[string]*outcomeAccumulator)
-	nodes := make(map[[2]string][]float64)
+	nodes := make(map[[2]string]*outcomeAccumulator)
 	start := since
 	trendStart := now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -29)
 	if !since.IsZero() && since.After(trendStart) {
@@ -370,7 +420,12 @@ func (eng *Engine) dashboardAnalytics(o DashboardOptions, now time.Time) (Dashbo
 		for _, r := range e.Runs {
 			if r.ReusedFrom == "" && r.StartedAt != nil && r.FinishedAt != nil && !r.FinishedAt.Before(*r.StartedAt) {
 				key := [2]string{e.Pipeline, r.NodeID}
-				nodes[key] = append(nodes[key], float64(r.FinishedAt.Sub(*r.StartedAt))/float64(time.Millisecond))
+				if nodes[key] == nil {
+					nodes[key] = &outcomeAccumulator{}
+				}
+				var times workTimes
+				times.add(r)
+				nodes[key].addTimes(r.FinishedAt.Sub(*r.StartedAt), times)
 			}
 		}
 	}
@@ -392,7 +447,8 @@ func (eng *Engine) dashboardAnalytics(o DashboardOptions, now time.Time) (Dashbo
 	}
 	sort.Slice(result.Daily, func(i, j int) bool { return result.Daily[i].Date < result.Daily[j].Date })
 	for key, values := range nodes {
-		result.SlowNodes = append(result.SlowNodes, NodeMetrics{Pipeline: key[0], Node: key[1], Duration: durations(values)})
+		result.SlowNodes = append(result.SlowNodes, NodeMetrics{Pipeline: key[0], Node: key[1],
+			Duration: durations(values.durations), WaitDuration: durations(values.waits), AgentDuration: durations(values.agents)})
 	}
 	sort.Slice(result.SlowNodes, func(i, j int) bool {
 		a, b := result.SlowNodes[i], result.SlowNodes[j]

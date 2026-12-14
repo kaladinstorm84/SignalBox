@@ -44,6 +44,12 @@ uploads:                        # see "File uploads"
   allowed_extensions: [.txt, .md, .csv, .json, .pdf, .png]
 ```
 
+`serve` defaults to `127.0.0.1:8484`. Set `server.host` and `server.port`
+to change the listen address, or override both with `signalbox serve --addr`.
+SignalBox allows network and wildcard addresses, but only local desktop use
+is supported. The server has no authentication. If you share it on a private
+network or publish a Docker port, restrict access to trusted clients.
+
 `max_concurrent_calls` limits simultaneous runtime invocations across all
 executions sharing a project's state database, including detached workers,
 foreground runs, child pipelines, code steps and orchestrator synthesis.
@@ -81,3 +87,12 @@ watchers:
 
 The command must be available on `PATH` (or use an absolute path). Keep its
 output stable between polls unless a new pipeline run is intended.
+
+### Triggers
+
+Schedules, directory watches, database polls and API polls belong in
+`triggers.yaml`, not the `watchers` section of `signalbox.yaml`. New projects
+start with neither system running any jobs. To opt in, replace `triggers: []`
+with a list using the commented examples, then select **Reload** on the
+**Triggers** page. A missing directory or database is reported as an error;
+SignalBox retries on the next poll instead of creating the missing source.

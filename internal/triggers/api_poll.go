@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"sync"
@@ -35,7 +37,6 @@ type apiPoller struct {
 	successCode  int
 	timeout      time.Duration
 	lastHash     string // Track response hash to detect changes
-	ticker       *time.Ticker
 	done         chan struct{}
 }
 
@@ -118,9 +119,6 @@ func (apr *APIPollerRunner) Stop() {
 
 	for _, poller := range apr.pollers {
 		close(poller.done)
-		if poller.ticker != nil {
-			poller.ticker.Stop()
-		}
 	}
 
 	apr.pollers = make(map[string]*apiPoller)
@@ -128,8 +126,8 @@ func (apr *APIPollerRunner) Stop() {
 
 // pollAPI polls the API endpoint at regular intervals.
 func (apr *APIPollerRunner) pollAPI(poller *apiPoller) {
-	poller.ticker = time.NewTicker(poller.pollInterval)
-	defer poller.ticker.Stop()
+	ticker := time.NewTicker(poller.pollInterval)
+	defer ticker.Stop()
 
 	// Poll immediately on start
 	apr.executeAPIRequest(poller)
@@ -140,7 +138,7 @@ func (apr *APIPollerRunner) pollAPI(poller *apiPoller) {
 			return
 		case <-apr.ctx.Done():
 			return
-		case <-poller.ticker.C:
+		case <-ticker.C:
 			apr.executeAPIRequest(poller)
 		}
 	}
@@ -148,6 +146,9 @@ func (apr *APIPollerRunner) pollAPI(poller *apiPoller) {
 
 // executeAPIRequest performs a single API request and fires triggers for each item.
 func (apr *APIPollerRunner) executeAPIRequest(poller *apiPoller) {
+	if t := apr.manager.GetTrigger(poller.triggerID); t == nil || !t.IsEnabled() || t.Status == StatusInactive {
+		return
+	}
 	// Create request
 	var body io.Reader
 	if poller.body != "" {
@@ -156,7 +157,7 @@ func (apr *APIPollerRunner) executeAPIRequest(poller *apiPoller) {
 
 	req, err := http.NewRequestWithContext(apr.ctx, poller.method, poller.url, body)
 	if err != nil {
-		apr.recordAPIError(poller, fmt.Sprintf("failed to create request: %v", err))
+		apr.recordAPIError(poller, "failed to create API request; check method and URL")
 		return
 	}
 
@@ -177,7 +178,18 @@ func (apr *APIPollerRunner) executeAPIRequest(poller *apiPoller) {
 
 	resp, err := apr.client.Do(req)
 	if err != nil {
-		apr.recordAPIError(poller, fmt.Sprintf("API request failed: %v", err))
+		if apr.ctx.Err() != nil {
+			return
+		}
+		// Keep the network cause but not the request URL (which can contain credentials).
+		message := "API request failed; check endpoint and connectivity"
+		var networkError *net.OpError
+		if errors.As(err, &networkError) {
+			message = "API request failed: " + networkError.Error()
+		} else if errors.Is(err, context.DeadlineExceeded) {
+			message = "API request timed out"
+		}
+		apr.recordAPIError(poller, message)
 		return
 	}
 	defer resp.Body.Close()
@@ -201,17 +213,9 @@ func (apr *APIPollerRunner) executeAPIRequest(poller *apiPoller) {
 		return
 	}
 
-	// Extract items from response
+	// A valid response can have no items matching the trigger's condition.
+	apr.manager.setPollError(poller.triggerID, "")
 	items := apr.extractItems(data, poller.jsonPath)
-	if len(items) == 0 {
-		// No items - but no error, so clear error state
-		trigger := apr.manager.GetTrigger(poller.triggerID)
-		if trigger != nil && trigger.Status == StatusError {
-			trigger.Status = StatusActive
-			trigger.LastError = ""
-		}
-		return
-	}
 
 	// Fire trigger for each item
 	for _, item := range items {
@@ -303,23 +307,12 @@ func (apr *APIPollerRunner) fireAPITrigger(poller *apiPoller, itemData map[strin
 	// Queue execution
 	if err := apr.manager.QueueExecution(exec); err != nil {
 		apr.recordAPIError(poller, fmt.Sprintf("failed to queue execution: %v", err))
-		return
-	}
-
-	// Clear error state on successful execution
-	if trigger != nil {
-		trigger.Status = StatusActive
-		trigger.LastError = ""
 	}
 }
 
 // recordAPIError records an error for the API poller.
 func (apr *APIPollerRunner) recordAPIError(poller *apiPoller, errMsg string) {
-	trigger := apr.manager.GetTrigger(poller.triggerID)
-	if trigger != nil {
-		trigger.Status = StatusError
-		trigger.LastError = errMsg
-	}
+	apr.manager.setPollError(poller.triggerID, errMsg)
 }
 
 // TriggerNow immediately triggers a poll for the given trigger.

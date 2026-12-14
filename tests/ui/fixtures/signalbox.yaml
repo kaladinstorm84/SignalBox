@@ -1,0 +1,7 @@
+version: 1
+project: Playwright UI tests
+pipelines_dir: pipelines
+state_dir: .signalbox
+runtimes:
+  mock:
+    type: mock

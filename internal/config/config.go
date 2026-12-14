@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -385,7 +386,7 @@ func (c *Config) SchemasPath() string { return filepath.Join(c.Root, filepath.Fr
 func (c *Config) StatePath() string { return filepath.Join(c.Root, c.StateDir) }
 
 // Addr returns the host:port for the web server.
-func (c *Config) Addr() string { return fmt.Sprintf("%s:%d", c.Server.Host, c.Server.Port) }
+func (c *Config) Addr() string { return net.JoinHostPort(c.Server.Host, fmt.Sprint(c.Server.Port)) }
 
 // ValidateRuntimeOptions rejects settings that a runtime cannot pass through.
 func ValidateRuntimeOptions(r RuntimeConfig) error {

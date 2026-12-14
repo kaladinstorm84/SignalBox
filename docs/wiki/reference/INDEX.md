@@ -4,13 +4,13 @@ Configuration, system information, and detailed references.
 
 ## Configuration & Setup
 
-- **[Configuration](configuration.md)**
+- **[Configuration](../../../help/configuration.md)**
   - `signalbox.yaml` schema
   - Runtime configuration
   - Server and storage options
   - Environment variables
 
-- **[Files & Directories](files.md)**
+- **[Files & Directories](../../../help/files.md)**
   - Project structure
   - Configuration file locations
   - Cache and state directories
@@ -18,7 +18,7 @@ Configuration, system information, and detailed references.
 
 ## Variables Reference
 
-- **[Variables](VARIABLES.md)** — Complete reference
+- **[Variables](../../../help/variables.md)** — Complete reference
   - Variable syntax and formats
   - Built-in variables
   - Templating examples
@@ -26,13 +26,13 @@ Configuration, system information, and detailed references.
 
 ## Development & Integration
 
-- **[Development](development.md)**
+- **[Development](../../../help/development.md)**
   - Local development setup
   - Building from source
   - Testing infrastructure
   - Contributing guidelines
 
-- **[Releasing](releasing.md)**
+- **[Releasing](../../../help/releasing.md)**
   - Release process
   - Version management
   - Publishing to package managers
@@ -40,13 +40,13 @@ Configuration, system information, and detailed references.
 
 ## Advanced Topics
 
-- **[OpenSpec Format](openspec.md)**
+- **[OpenSpec Format](../../../help/openspec.md)**
   - OpenSpec integration
   - Format specification
   - Conversion tools
   - Examples
 
-- **[Code Steps](code-steps.md)**
+- **[Code Steps](../../../help/code-steps.md)**
   - Embedding code in pipelines
   - Runtime support
   - Security considerations
@@ -67,12 +67,12 @@ Configuration, system information, and detailed references.
 ## Common Lookup Tasks
 
 **I need to...**
-- Configure my installation → [Configuration](configuration.md)
-- Find where X is stored → [Files & Directories](files.md)
-- Use a variable in my pipeline → [Variables](VARIABLES.md)
-- Build from source → [Development](development.md)
-- Release a new version → [Releasing](releasing.md)
-- Run code in a pipeline → [Code Steps](code-steps.md)
+- Configure my installation → [Configuration](../../../help/configuration.md)
+- Find where X is stored → [Files & Directories](../../../help/files.md)
+- Use a variable in my pipeline → [Variables](../../../help/variables.md)
+- Build from source → [Development](../../../help/development.md)
+- Release a new version → [Releasing](../../../help/releasing.md)
+- Run code in a pipeline → [Code Steps](../../../help/code-steps.md)
 
 ---
 

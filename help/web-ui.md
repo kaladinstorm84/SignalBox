@@ -4,9 +4,13 @@
 
 ## The web UI (`signalbox serve`)
 
+Open `http://127.0.0.1:8484` in a desktop browser on the computer running
+`signalbox serve` (or use your configured address). Browsing from
+a phone or another computer is not supported.
+
 The interface uses a digital rail control-centre theme: track-inspired navigation,
-signal-coloured statuses, and pipeline diagrams. It adapts to smaller screens
-and respects the system's reduced-motion preference.
+signal-coloured statuses, and pipeline diagrams. It respects the system's
+reduced-motion preference.
 
 - **Dashboard** — the default landing page. The in-progress pipeline list
   refreshes every two seconds while the live tab is open; other dashboard data
@@ -31,9 +35,10 @@ and respects the system's reduced-motion preference.
     canceled, rejected, and interrupted outcomes shown separately. Both rates
     use **all terminal runs** as their denominator; active runs are excluded.
     No samples are displayed as **No data**, not a misleading zero percent.
-  - Average, median, and nearest-rank p95 elapsed durations for terminal runs
-    with valid creation/finish timestamps. Durations include human and retry
-    waits, not just agent processing time. Missing or negative timings are
+  - Median and nearest-rank p95 agent time and wait time are reported
+    separately. Agent time sums finished calls, including retries. Wait time
+    measures pauses for decisions. Parallel intervals may overlap. Elapsed
+    time still includes waits. Missing or negative timings are
     excluded from duration samples without losing their outcome counts.
   - Throughput: completed runs in the selected creation-time cohort divided by
     elapsed window hours. For retained history, the window begins at the
@@ -66,7 +71,7 @@ and respects the system's reduced-motion preference.
   waiting nodes are amber, completed nodes are green, and canceled/interrupted
   nodes are gray.
 
-  ![Completed execution showing its pipeline diagram and agent run details](../image/workflow.png)
+  ![Execution waiting for human approval](../image/workflow.png)
 - **New run** — pick a pipeline, preview its agent flow, and send an input
   into it. Opening New run (or clicking it again) reloads pipeline YAML from
   disk, so added and edited pipelines are available without restarting the server.
@@ -88,12 +93,15 @@ and respects the system's reduced-motion preference.
   pipeline loading, so invalid files can be repaired. The starter template
   uses `mock`; select a runtime defined in your project when adapting it.
   Successful saves are available to new runs without restarting the server.
+  ![Searchable pipeline board](../image/pipelines.png)
 - **Settings** — edit the project configuration as YAML. Saving validates the
   configuration, runtime definitions, and pipeline references while preserving
   comments and whitespace. Reload reads the current file from disk; a stale
   save is rejected rather than overwriting external edits. Restart the server
   after saving to apply runtime, concurrency, watcher, and server settings.
-- **Watchers** — view, add, edit, or delete configured command pollers.
+- **Triggers** — inspect schedules, API polls, file watches and database polls
+  configured in `triggers.yaml`. New projects have no enabled triggers.
+- **Watchers** — view, add, edit, or delete command pollers in `signalbox.yaml`.
   Arguments are entered as a JSON array of strings. Changes are validated
   against the project and pipeline definitions and reject stale saves. Reload
   reads the current configuration from disk. Restart the server to apply changes;
@@ -105,12 +113,13 @@ and respects the system's reduced-motion preference.
   where their outputs are collected, including at an agent that joins several
   branches.
   Rejection-only branches sit above the main flow, with dashed red rejection
-  arrows and return links to existing review nodes. Diagrams scroll within
-  their containers on smaller screens; navigation stacks above the content
-  on mobile. Diagrams use a dark control-centre palette, with coloured tracks
+  arrows and return links to existing review nodes. In narrow desktop windows,
+  diagrams scroll within their containers and navigation moves above the
+  content. Diagrams use a dark control-centre palette, with coloured tracks
   and signal aspects for execution states.
-- Approval gates surface directly in the execution view with
-  approve/reject buttons and an optional comment.
+- Pending decisions appear below the execution diagram, before the other
+  agent runs. Approval gates show the input for review, approve/reject
+  buttons and an optional comment.
   Rejection follows `reject-to` if configured. Otherwise, it sends work back
   after the last upstream approved gate in the same stage/scope, or retries
   the immediate upstream agents if there is no earlier approved gate. Notes
@@ -154,9 +163,10 @@ top-level runs and **Restart from this stage** on orchestrator stages; see
 [Recovery and restart](execution.md#recovery-and-restart). **Rerun** starts the whole
 pipeline from its original input instead.
 
-The server has no authentication. Keep it bound to loopback or a trusted
-interface; anyone with access can launch configured commands, approve work,
-and edit project settings. Run only trusted pipeline definitions and scripts.
+The server has no authentication. Anyone who can reach it can launch configured
+commands, approve work and edit project settings. Keep the default loopback
+address or [restrict network access](configuration.md) to trusted clients.
+Run only trusted pipeline definitions and scripts.
 
 ### Export Python
 

@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -64,7 +65,42 @@ func TestInitPreservesExistingFilesUnlessForced(t *testing.T) {
 	}
 }
 
+func TestValidateStarterPython(t *testing.T) {
+	dir := t.TempDir()
+	if err := cmdInit([]string{dir}); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	for _, name := range []string{"python", "python3", "neither"} {
+		t.Run(name, func(t *testing.T) {
+			bin := t.TempDir()
+			t.Setenv("PATH", bin)
+			if name == "neither" {
+				err := cmdValidate(nil)
+				if err == nil || !strings.Contains(err.Error(), "word_counter") || !strings.Contains(err.Error(), "python or python3") {
+					t.Fatalf("unexpected validation error: %v", err)
+				}
+				return
+			}
+			if runtime.GOOS == "windows" {
+				name += ".exe"
+			}
+			if err := os.WriteFile(filepath.Join(bin, name), nil, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := cmdValidate(nil); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
 func TestInitDefaultPipelineUsesPluginAndKnowledge(t *testing.T) {
+	if _, err := exec.LookPath("python"); err != nil {
+		if _, err := exec.LookPath("python3"); err != nil {
+			t.Skip("Python is required to run the starter plugin")
+		}
+	}
 	dir := filepath.Join(t.TempDir(), "project")
 	if err := cmdInit([]string{dir}); err != nil {
 		t.Fatal(err)
@@ -80,9 +116,6 @@ func TestInitDefaultPipelineUsesPluginAndKnowledge(t *testing.T) {
 	}
 	if len(policy) == 0 {
 		t.Fatal("starter knowledge base is empty")
-	}
-	if _, err := exec.LookPath("python"); err != nil {
-		t.Skip("Python is required to run the starter plugin")
 	}
 	eng, err := buildEngine(cfg, pipelines, false)
 	if err != nil {
@@ -176,8 +209,15 @@ wait:
 	if !strings.Contains(review.Input, pluginOutput) {
 		t.Fatal("approval did not receive the counted draft")
 	}
-	if !strings.Contains(writerOutput, string(policy)) || !strings.Contains(writerOutput, "Explain reusable workflows") {
-		t.Fatalf("writer did not receive the handbook and original request: %q", writerOutput)
+	writer := pipelines["default"].Node("writer")
+	if len(writer.KnowledgeBases) != 1 || writer.KnowledgeBases[0] != "project-handbook" {
+		t.Fatal("writer is missing the handbook attachment")
+	}
+	if !strings.Contains(analystOutput, "Processed input:") || !strings.Contains(analystOutput, "Explain reusable workflows") {
+		t.Fatalf("analyst should still echo the request: %q", analystOutput)
+	}
+	if len(strings.Fields(writerOutput)) > 60 || strings.Contains(writerOutput, "Processed input:") || strings.Contains(writerOutput, string(policy)) {
+		t.Fatalf("expected a short draft without echoed context: %q", writerOutput)
 	}
 }
 

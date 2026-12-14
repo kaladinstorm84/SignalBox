@@ -4,10 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
+	"path/filepath"
 	"sync"
 	"time"
 
-	_ "github.com/mattn/go-sqlite3"
+	_ "modernc.org/sqlite"
 )
 
 // DatabasePollRunner manages database poll triggers.
@@ -31,7 +33,6 @@ type dbPoller struct {
 	updateQuery    string
 	maxRowsPerPoll int
 	lastRowID      int64
-	ticker         *time.Ticker
 	done           chan struct{}
 }
 
@@ -64,12 +65,6 @@ func (dpr *DatabasePollRunner) Start() error {
 			continue
 		}
 
-		// Get or create database connection
-		db, err := dpr.getConnection(config.Database)
-		if err != nil {
-			continue // Skip this trigger if we can't connect
-		}
-
 		maxRows := config.MaxRowsPerPoll
 		if maxRows <= 0 {
 			maxRows = 10
@@ -77,7 +72,7 @@ func (dpr *DatabasePollRunner) Start() error {
 
 		poller := &dbPoller{
 			triggerID:      triggerID,
-			database:       config.Database,
+			database:       dpr.manager.resolvePath(config.Database),
 			query:          config.Query,
 			pollInterval:   time.Duration(config.PollInterval) * time.Second,
 			markProcessed:  config.MarkProcessed,
@@ -90,7 +85,7 @@ func (dpr *DatabasePollRunner) Start() error {
 		dpr.pollers[triggerID] = poller
 
 		// Start polling in a goroutine
-		go dpr.pollDatabase(db, poller)
+		go dpr.pollDatabase(poller)
 	}
 
 	return nil
@@ -104,9 +99,6 @@ func (dpr *DatabasePollRunner) Stop() {
 	dpr.cancel()
 
 	for _, poller := range dpr.pollers {
-		if poller.ticker != nil {
-			poller.ticker.Stop()
-		}
 		close(poller.done)
 	}
 
@@ -117,17 +109,36 @@ func (dpr *DatabasePollRunner) Stop() {
 
 // getConnection gets or creates a database connection.
 func (dpr *DatabasePollRunner) getConnection(dbPath string) (*sql.DB, error) {
+	dpr.mu.Lock()
+	defer dpr.mu.Unlock()
+	if dpr.ctx.Err() != nil {
+		return nil, dpr.ctx.Err()
+	}
 	if db, exists := dpr.connections[dbPath]; exists {
 		return db, nil
 	}
 
-	db, err := sql.Open("sqlite3", dbPath)
+	dsn := dbPath
+	if dbPath != ":memory:" {
+		// Never create a missing database, even if it disappears after Stat.
+		path, err := filepath.Abs(dbPath)
+		if err != nil {
+			return nil, err
+		}
+		path = filepath.ToSlash(path)
+		if path[0] != '/' {
+			path = "/" + path
+		}
+		dsn = (&url.URL{Scheme: "file", Path: path, RawQuery: "mode=rw"}).String()
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("failed to open database %s: %w", dbPath, err)
 	}
 
 	// Test connection
 	if err := db.Ping(); err != nil {
+		db.Close()
 		return nil, fmt.Errorf("failed to ping database %s: %w", dbPath, err)
 	}
 
@@ -136,9 +147,9 @@ func (dpr *DatabasePollRunner) getConnection(dbPath string) (*sql.DB, error) {
 }
 
 // pollDatabase polls a database for new records.
-func (dpr *DatabasePollRunner) pollDatabase(db *sql.DB, poller *dbPoller) {
-	poller.ticker = time.NewTicker(poller.pollInterval)
-	defer poller.ticker.Stop()
+func (dpr *DatabasePollRunner) pollDatabase(poller *dbPoller) {
+	ticker := time.NewTicker(poller.pollInterval)
+	defer ticker.Stop()
 
 	for {
 		select {
@@ -146,17 +157,30 @@ func (dpr *DatabasePollRunner) pollDatabase(db *sql.DB, poller *dbPoller) {
 			return
 		case <-poller.done:
 			return
-		case <-poller.ticker.C:
-			dpr.checkDatabase(db, poller)
+		case <-ticker.C:
+			dpr.checkDatabase(poller)
 		}
 	}
 }
 
 // checkDatabase checks the database for new records.
-func (dpr *DatabasePollRunner) checkDatabase(db *sql.DB, poller *dbPoller) {
-	rows, err := db.Query(poller.query)
+func (dpr *DatabasePollRunner) checkDatabase(poller *dbPoller) {
+	if t := dpr.manager.GetTrigger(poller.triggerID); t == nil || !t.IsEnabled() || t.Status == StatusInactive {
+		return
+	}
+	if message := checkPath(poller.database, false); message != "" {
+		dpr.CloseConnection(poller.database)
+		dpr.manager.setPollError(poller.triggerID, message)
+		return
+	}
+	db, err := dpr.getConnection(poller.database)
 	if err != nil {
-		// Log error but don't fail
+		dpr.manager.setPollError(poller.triggerID, "Cannot open database: "+poller.database)
+		return
+	}
+	rows, err := db.QueryContext(dpr.ctx, poller.query)
+	if err != nil {
+		dpr.manager.setPollError(poller.triggerID, "Database query failed; check schema and query for "+poller.database)
 		return
 	}
 	defer rows.Close()
@@ -201,6 +225,11 @@ func (dpr *DatabasePollRunner) checkDatabase(db *sql.DB, poller *dbPoller) {
 			dpr.markRowProcessed(db, poller, rowData)
 		}
 	}
+	if rows.Err() != nil {
+		dpr.manager.setPollError(poller.triggerID, "Cannot read rows from "+poller.database)
+		return
+	}
+	dpr.manager.setPollError(poller.triggerID, "")
 }
 
 // fireDatabasePoll fires a trigger for a database record.
@@ -271,11 +300,6 @@ func (dpr *DatabasePollRunner) AddPoller(triggerID string, config *DatabasePollC
 	dpr.mu.Lock()
 	defer dpr.mu.Unlock()
 
-	db, err := dpr.getConnection(config.Database)
-	if err != nil {
-		return err
-	}
-
 	maxRows := config.MaxRowsPerPoll
 	if maxRows <= 0 {
 		maxRows = 10
@@ -283,7 +307,7 @@ func (dpr *DatabasePollRunner) AddPoller(triggerID string, config *DatabasePollC
 
 	poller := &dbPoller{
 		triggerID:      triggerID,
-		database:       config.Database,
+		database:       dpr.manager.resolvePath(config.Database),
 		query:          config.Query,
 		pollInterval:   time.Duration(config.PollInterval) * time.Second,
 		markProcessed:  config.MarkProcessed,
@@ -295,7 +319,7 @@ func (dpr *DatabasePollRunner) AddPoller(triggerID string, config *DatabasePollC
 	dpr.pollers[triggerID] = poller
 
 	// Start polling in a goroutine
-	go dpr.pollDatabase(db, poller)
+	go dpr.pollDatabase(poller)
 	return nil
 }
 
@@ -305,9 +329,6 @@ func (dpr *DatabasePollRunner) RemovePoller(triggerID string) {
 	defer dpr.mu.Unlock()
 
 	if poller, exists := dpr.pollers[triggerID]; exists {
-		if poller.ticker != nil {
-			poller.ticker.Stop()
-		}
 		close(poller.done)
 		delete(dpr.pollers, triggerID)
 	}
@@ -336,10 +357,5 @@ func (dpr *DatabasePollRunner) TriggerNow(triggerID string) {
 		return
 	}
 
-	db, err := dpr.getConnection(poller.database)
-	if err != nil {
-		return
-	}
-
-	dpr.checkDatabase(db, poller)
+	dpr.checkDatabase(poller)
 }

@@ -11,6 +11,7 @@ type ExecutionCallback func(exec *TriggerExecution) error
 
 // Orchestrator manages all trigger runners (schedule, file watcher, database poll, API poll).
 type Orchestrator struct {
+	reloadMu     sync.Mutex
 	mu           sync.RWMutex
 	manager      *Manager
 	schedule     *ScheduleRunner
@@ -84,35 +85,32 @@ func (o *Orchestrator) Start() error {
 // Stop stops all trigger runners.
 func (o *Orchestrator) Stop() {
 	o.mu.Lock()
-	defer o.mu.Unlock()
 
 	o.cancel()
 	o.schedule.Stop()
 	o.fileWatcher.Stop()
 	o.databasePoll.Stop()
 	o.apiPoller.Stop()
-
-	// Wait for processExecutionQueue to finish
-	done := make(chan struct{})
-	go func() {
-		o.wg.Wait()
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-o.ctx.Done():
-	}
+	o.mu.Unlock()
+	o.wg.Wait()
 }
 
 // Restart stops and restarts all trigger runners.
 // This is used when triggers are reloaded from the file.
 func (o *Orchestrator) Restart() error {
+	o.reloadMu.Lock()
+	defer o.reloadMu.Unlock()
+	fresh, err := NewOrchestrator(o.manager)
+	if err != nil {
+		return err
+	}
 	o.Stop()
 
-	// Create a new context for the runners
+	// Each runner owns its own canceled context and closed channels.
 	o.mu.Lock()
-	o.ctx, o.cancel = context.WithCancel(context.Background())
+	o.ctx, o.cancel = fresh.ctx, fresh.cancel
+	o.schedule, o.fileWatcher = fresh.schedule, fresh.fileWatcher
+	o.databasePoll, o.apiPoller = fresh.databasePoll, fresh.apiPoller
 	o.mu.Unlock()
 
 	return o.Start()

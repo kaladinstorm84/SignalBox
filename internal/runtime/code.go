@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -91,7 +92,13 @@ func NewCode(node *pipeline.Node, projectRoot string) (Runtime, error) {
 	args := []string{source}
 	switch node.Language {
 	case "python":
-		command = "python"
+		command, err = exec.LookPath("python")
+		if err != nil {
+			command, err = exec.LookPath("python3")
+			if err != nil {
+				return nil, fmt.Errorf("code agent %q: Python 3 is required; install python or python3 on PATH", node.ID)
+			}
+		}
 		args = []string{"-X", "utf8", source}
 		if node.Type.IsPlugin() {
 			// Keep interpreter caches out of the versioned plugin folder.

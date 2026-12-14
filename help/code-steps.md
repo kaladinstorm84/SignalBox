@@ -24,7 +24,7 @@ Connect an upstream node with `handoff: [Verify]`, or list the code node in an
 orchestrator stage's `agents`. `code-source` is relative to the project directory
 containing `signalbox.yaml`; scripts also run with that working directory.
 Supported languages are `python`, `javascript` (Node.js), and `powershell`;
-the corresponding `python`, `node`, or `powershell` command must be on `PATH`.
+the corresponding `python` or `python3`, `node`, or `powershell` command must be on `PATH`.
 Scripts run locally with the server user's permissions, not in a sandbox.
 
 The full assembled handoff input is sent as UTF-8 text on **stdin**, including

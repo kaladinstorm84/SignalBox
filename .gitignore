@@ -28,6 +28,11 @@ profile.cov
 go.work
 go.work.sum
 
+# Playwright
+node_modules/
+playwright-report/
+test-results/
+
 # env file
 .env
 

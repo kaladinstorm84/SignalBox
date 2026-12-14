@@ -39,6 +39,10 @@ func (m *Mock) Invoke(ctx context.Context, req Request) (string, error) {
 	if req.Schema != nil {
 		return req.Schema.Sample(), nil
 	}
+	if strings.TrimSpace(req.SystemPrompt) == `You are the writer. Produce a polished draft from the stage context.
+Follow the writing policy in the attached project handbook.` {
+		return "## Reusable workflows\n\nDefine the steps once, then give each run a new request. For example, a research team can gather evidence, check assumptions, and send a short draft to an editor for approval.", nil
+	}
 	role := firstLine(req.SystemPrompt)
 	if role == "" {
 		role = "agent"

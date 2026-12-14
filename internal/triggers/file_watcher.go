@@ -20,6 +20,7 @@ type FileWatcherRunner struct {
 
 // fileWatcher tracks a directory for file changes.
 type fileWatcher struct {
+	mu           sync.Mutex
 	triggerID    string
 	directory    string
 	pattern      string
@@ -27,7 +28,6 @@ type fileWatcher struct {
 	action       string
 	actionDir    string
 	seenFiles    map[string]time.Time // filename -> last seen time
-	ticker       *time.Ticker
 	done         chan struct{}
 }
 
@@ -60,11 +60,11 @@ func (fwr *FileWatcherRunner) Start() error {
 
 		watcher := &fileWatcher{
 			triggerID:    triggerID,
-			directory:    config.Directory,
+			directory:    fwr.manager.resolvePath(config.Directory),
 			pattern:      config.Pattern,
 			pollInterval: time.Duration(config.PollInterval) * time.Second,
 			action:       config.Action,
-			actionDir:    config.ActionDir,
+			actionDir:    fwr.manager.resolvePath(config.ActionDir),
 			seenFiles:    make(map[string]time.Time),
 			done:         make(chan struct{}),
 		}
@@ -86,17 +86,14 @@ func (fwr *FileWatcherRunner) Stop() {
 	fwr.cancel()
 
 	for _, watcher := range fwr.watchers {
-		if watcher.ticker != nil {
-			watcher.ticker.Stop()
-		}
 		close(watcher.done)
 	}
 }
 
 // pollDirectory polls a directory for new files matching the pattern.
 func (fwr *FileWatcherRunner) pollDirectory(watcher *fileWatcher) {
-	watcher.ticker = time.NewTicker(watcher.pollInterval)
-	defer watcher.ticker.Stop()
+	ticker := time.NewTicker(watcher.pollInterval)
+	defer ticker.Stop()
 
 	for {
 		select {
@@ -104,7 +101,7 @@ func (fwr *FileWatcherRunner) pollDirectory(watcher *fileWatcher) {
 			return
 		case <-watcher.done:
 			return
-		case <-watcher.ticker.C:
+		case <-ticker.C:
 			fwr.checkDirectory(watcher)
 		}
 	}
@@ -112,10 +109,17 @@ func (fwr *FileWatcherRunner) pollDirectory(watcher *fileWatcher) {
 
 // checkDirectory checks the directory for new files.
 func (fwr *FileWatcherRunner) checkDirectory(watcher *fileWatcher) {
+	watcher.mu.Lock()
+	defer watcher.mu.Unlock()
+	if t := fwr.manager.GetTrigger(watcher.triggerID); t == nil || !t.IsEnabled() || t.Status == StatusInactive {
+		return
+	}
 	files, err := ioutil.ReadDir(watcher.directory)
 	if err != nil {
-		return // Log error but don't fire trigger
+		fwr.manager.setPollError(watcher.triggerID, "Cannot read watch directory: "+err.Error())
+		return
 	}
+	fwr.manager.setPollError(watcher.triggerID, "")
 
 	for _, file := range files {
 		if file.IsDir() {
@@ -214,11 +218,11 @@ func (fwr *FileWatcherRunner) AddWatcher(triggerID string, config *FileWatcherCo
 
 	watcher := &fileWatcher{
 		triggerID:    triggerID,
-		directory:    config.Directory,
+		directory:    fwr.manager.resolvePath(config.Directory),
 		pattern:      config.Pattern,
 		pollInterval: time.Duration(config.PollInterval) * time.Second,
 		action:       config.Action,
-		actionDir:    config.ActionDir,
+		actionDir:    fwr.manager.resolvePath(config.ActionDir),
 		seenFiles:    make(map[string]time.Time),
 		done:         make(chan struct{}),
 	}
@@ -236,9 +240,6 @@ func (fwr *FileWatcherRunner) RemoveWatcher(triggerID string) {
 	defer fwr.mu.Unlock()
 
 	if watcher, exists := fwr.watchers[triggerID]; exists {
-		if watcher.ticker != nil {
-			watcher.ticker.Stop()
-		}
 		close(watcher.done)
 		delete(fwr.watchers, triggerID)
 	}

@@ -71,7 +71,7 @@ runtimes:
 `
 
 const defaultPipelineTemplate = `# A demo using mock AI agents, a Python plugin and a knowledge base in sequence.
-# Requires Python 3 available as python on PATH; no AI credentials are needed.
+# Requires Python 3 available as python or python3 on PATH; no AI credentials are needed.
 # Configure real runtimes in signalbox.yaml when ready.
 name: default
 description: >-
@@ -206,7 +206,7 @@ The Pipeline reference section below lists every pipeline feature.
 The starter default pipeline passes work through sequential research,
 analysis and drafting stages, then uses the word-count plugin on the draft.
 The project-handbook knowledge base is attached to the writer.
-Install Python 3 as python on PATH before running it; its AI agents use
+Install Python 3 as python or python3 on PATH before running it; its AI agents use
 mock, so no AI credentials are needed.
 
 ## Working in this project
@@ -629,7 +629,7 @@ window and max_chars to 0 as well.
 ### Example: structured triage with gates
 
 This example uses most node features and runs on the mock runtime. It needs
-python on PATH and pauses for a manual edit at the end.
+python or python3 on PATH and pauses for a manual edit at the end.
 
 ~~~yaml
 # schemas/ticket-triage.yaml
@@ -1042,55 +1042,37 @@ const triggersTemplate = `# SignalBox Triggers Configuration
 #
 # See: https://github.com/kaladinstorm84/SignalBox/tree/main/internal/triggers
 
-triggers:
-  # Example 1: Daily Report Generation (Schedule)
-  - id: daily-report
-    type: schedule
-    pipeline: default
-    cron: "0 9 * * *"  # Every day at 9:00 AM
-    timezone: "UTC"
-    input_mapping:
-      date: "{{ now }}"
-      report_type: "daily"
+triggers: []
 
-  # Example 2: Process New Files (File Watcher)
-  - id: file-processor
-    type: watch_directory
-    pipeline: default
-    directory: "./data/uploads"
-    pattern: "*.pdf"
-    poll_interval: 30  # Check every 30 seconds
-    input_mapping:
-      filename: "{{ trigger.path }}"
-      timestamp: "{{ now }}"
-
-  # Example 3: Database Polling
-  - id: data-poller
-    type: database_poll
-    pipeline: default
-    database: "./data/app.db"
-    query: "SELECT id, value FROM items LIMIT 10"
-    poll_interval: 60  # Check every 60 seconds
-    condition: "value > 100"  # Only trigger if value exceeds 100
-    input_mapping:
-      item_id: "{{ trigger.id }}"
-      item_value: "{{ trigger.value }}"
-      timestamp: "{{ now }}"
-
-  # Example 4: API Polling
-  - id: api-execution-monitor
-    type: api_poll
-    pipeline: default
-    url: "http://localhost:8080/api/executions"
-    method: "GET"
-    poll_interval: 30  # Check every 30 seconds
-    json_path: "executions"  # Path to array in response
-    success_code: 200
-    timeout: 10
-    condition: "status != 'completed'"  # Only trigger if status is not completed
-    input_mapping:
-      execution_id: "{{ trigger.id }}"
-      pipeline_name: "{{ trigger.pipeline }}"
-      status: "{{ trigger.status }}"
-      timestamp: "{{ now }}"
+# To opt in, remove [] above and uncomment an example after configuring it.
+#   - id: daily-report
+#     type: schedule
+#     pipeline: default
+#     cron: "0 9 * * *"
+#     timezone: UTC
+#
+#   - id: file-processor
+#     type: watch_directory
+#     pipeline: default
+#     directory: "./data/uploads"
+#     pattern: "*.pdf"
+#     poll_interval: 30
+#     input_mapping:
+#       filename: "{{ trigger.file_path }}"
+#
+#   - id: data-poller
+#     type: database_poll
+#     pipeline: default
+#     database: "./data/app.db"
+#     query: "SELECT id, value FROM items LIMIT 10"
+#     poll_interval: 60
+#     condition: "value > 100"
+#
+#   - id: api-execution-monitor
+#     type: api_poll
+#     pipeline: default
+#     url: "http://localhost:8080/api/executions"
+#     method: GET
+#     poll_interval: 30
+#     json_path: executions
 `

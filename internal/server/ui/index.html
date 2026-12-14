@@ -574,6 +574,14 @@ function dashboardDuration(ms) {
 function dashboardPercent(value) { return value == null ? 'No data' : `${value.toFixed(1)}%`; }
 function dashboardReport(a) {
   const m = a.roots;
+  const timings = [
+    ['Elapsed', 'duration'], ['Human wait', 'wait_duration'], ['Agent calls', 'agent_duration'],
+  ];
+  const timingSummary = d => d?.samples
+    ? `Median ${dashboardDuration(d.median_ms)} · p95 ${dashboardDuration(d.p95_ms)} (${d.samples} samples)`
+    : 'No data';
+  const timingCells = row => timings.map(([, key]) => `<td>${timingSummary(row[key])}</td>`).join('');
+  const timingHeaders = timings.map(([label]) => `<th>${label}</th>`).join('');
   const outcomes = [
     ['completed', 'Completed'], ['failed', 'Failed'], ['rejected', 'Rejected'],
     ['canceled', 'Canceled'], ['interrupted', 'Interrupted'],
@@ -581,8 +589,8 @@ function dashboardReport(a) {
   const stats = [
     ['Completion rate', dashboardPercent(m.success_rate), `${m.statuses.completed || 0} completed / ${m.terminal} terminal runs`],
     ['Failure rate', dashboardPercent(m.failure_rate), `${m.statuses.failed || 0} failed / ${m.terminal} terminal runs`],
-    ['Median duration', dashboardDuration(m.duration.median_ms), `${m.duration.samples} timed terminal runs; includes waits`],
-    ['p95 duration', dashboardDuration(m.duration.p95_ms), `Average ${dashboardDuration(m.duration.average_ms)}`],
+    ...timings.map(([label, key]) => [`${label} · median`, dashboardDuration(m[key]?.median_ms),
+      `p95 ${dashboardDuration(m[key]?.p95_ms)} · Average ${dashboardDuration(m[key]?.average_ms)} · ${m[key]?.samples || 0} runs`]),
     ['Throughput', m.completed_per_hour == null ? 'No data' : `${m.completed_per_hour.toFixed(2)}/h`, 'Completed cohort runs per elapsed window hour'],
     ['Retry rate', dashboardPercent(m.retry_rate), `${m.retried} retried runs; ${m.recovered} completed after retry`],
   ];
@@ -595,6 +603,9 @@ function dashboardReport(a) {
       Live activity on the other tab remains global. Updated ${esc(fmtTime(a.as_of))}.</p>
     <div class="dashboard-stats">${stats.map(([label, value, detail]) => `<section class="card"><h3>${label}</h3>
       <span class="dashboard-value">${value}</span><div class="muted">${detail}</div></section>`).join('')}</div>
+    <p class="muted">Elapsed is wall time for timed terminal runs, including waits. Human wait sums approval, manual edit and retry decisions.
+      Agent time sums finished calls, including failed attempts. Each series uses runs with recorded timings; parallel work can overlap.
+      Median is the midpoint; p95 is the 95th percentile.</p>
     <div class="dashboard-board">
       <section class="card"><h3>Terminal outcomes</h3>${outcomes.map(([status, label]) => {
         const n = m.statuses[status] || 0;
@@ -615,24 +626,24 @@ function dashboardReport(a) {
         <div class="topline muted"><span>${esc(a.daily[0]?.date || '')}</span><span>${esc(a.daily.at(-1)?.date || '')}</span></div>
         <svg id="dashboard-duration-trend" class="dashboard-sparkline" role="img" aria-label="Average terminal duration on days with timed runs; exact values in the daily data table"></svg>
         <div class="muted">Average elapsed duration on days with timed terminal runs (empty days omitted).</div>
-        <details data-key="dashboard-daily"><summary>Daily data</summary><table><thead><tr><th>Date (UTC)</th><th>Runs</th><th>Completed</th><th>Failed</th><th>Success</th><th>Average duration</th></tr></thead>
+        <details data-key="dashboard-daily"><summary>Daily data</summary><table><thead><tr><th>Date (UTC)</th><th>Runs</th><th>Completed</th><th>Failed</th><th>Success</th><th>Average elapsed</th></tr></thead>
           <tbody>${dailyRows}</tbody></table></details>
       </section>
     </div>
     <section class="card"><h3>Pipeline performance</h3>
       ${a.pipelines.length ? `<table><caption>Top-level runs only. Duration percentiles use timed terminal runs, including unsuccessful outcomes.</caption>
-        <thead><tr><th>Pipeline</th><th>Runs</th><th>Success</th><th>Failure</th><th>Median</th><th>p95</th><th>Retries</th><th>Last failure</th></tr></thead>
+        <thead><tr><th>Pipeline</th><th>Runs</th><th>Success</th><th>Failure</th>${timingHeaders}<th>Retries</th><th>Last failure</th></tr></thead>
         <tbody>${a.pipelines.map(p => `<tr><td><a href="#/pipelines/view/${esc(encodeURIComponent(p.pipeline))}">${esc(p.pipeline)}</a></td><td>${p.total}</td>
-          <td>${dashboardPercent(p.success_rate)}</td><td>${dashboardPercent(p.failure_rate)}</td><td>${dashboardDuration(p.duration.median_ms)}</td>
-          <td>${dashboardDuration(p.duration.p95_ms)}</td><td>${p.retried}</td><td>${esc(fmtTime(p.last_failure)) || 'None'}</td></tr>`).join('')}</tbody></table>`
+          <td>${dashboardPercent(p.success_rate)}</td><td>${dashboardPercent(p.failure_rate)}</td>${timingCells(p)}
+          <td>${p.retried}</td><td>${esc(fmtTime(p.last_failure)) || 'None'}</td></tr>`).join('')}</tbody></table>`
         : '<div class="empty">No runs match these filters.</div>'}
     </section>
     <div class="dashboard-board">
       <section class="card"><h3>Slowest nodes</h3>
         ${a.slow_nodes.length ? `<table><caption>Top eight by average elapsed time, including waits; includes linked child nodes.</caption>
-          <thead><tr><th>Pipeline / node</th><th>Samples</th><th>Average</th><th>p95</th></tr></thead>
-          <tbody>${a.slow_nodes.map(n => `<tr><td>${esc(n.pipeline)} / ${esc(n.node)}</td><td>${n.duration.samples}</td>
-          <td>${dashboardDuration(n.duration.average_ms)}</td><td>${dashboardDuration(n.duration.p95_ms)}</td></tr>`).join('')}</tbody></table>`
+          <thead><tr><th>Pipeline / node</th><th>Avg elapsed</th>${timingHeaders}</tr></thead>
+          <tbody>${a.slow_nodes.map(n => `<tr><td>${esc(n.pipeline)} / ${esc(n.node)}</td>
+          <td>${dashboardDuration(n.duration.average_ms)}</td>${timingCells(n)}</tr>`).join('')}</tbody></table>`
           : '<div class="empty">No node timings available.</div>'}
       </section>
       <section class="card"><h3>Longest active runs</h3>
@@ -642,7 +653,7 @@ function dashboardReport(a) {
     </div>
     <section class="card"><h3>Linked child runs</h3><p>${a.children.total} child runs in the selected creation-time window${a.pipeline ? ' and pipeline' : ''};
       ${a.children.terminal} terminal, ${dashboardPercent(a.children.success_rate)} successful, ${dashboardPercent(a.children.failure_rate)} failed.
-      Median ${dashboardDuration(a.children.duration.median_ms)}; p95 ${dashboardDuration(a.children.duration.p95_ms)}.</p>
+      ${timings.map(([label, key]) => `${label}: ${timingSummary(a.children[key])}`).join('; ')}.</p>
       <div class="muted">Reported separately to avoid counting parent pipeline outcomes twice. Pipeline filters match each execution's own pipeline.</div>
     </section>
   </section>`;
@@ -916,7 +927,12 @@ async function showExecution(id) {
     currentExec = x;
     const pipelineDefinition = (await pipelinePromise).find(p => p.name === x.pipeline);
 
-    const runs = (x.runs || []).map(r => renderRun(x, r)).join('');
+    const decisions = [];
+    const runs = [];
+    for (const run of x.runs || []) {
+      const pending = ['waiting_approval', 'waiting_manual_edit', 'waiting_retry'].includes(run.status);
+      (pending ? decisions : runs).push(renderRun(x, run));
+    }
     const diagram = pipelineDefinition ? flowDiagram(applyParams(pipelineDefinition, x.params), x) : '';
     const finalList = x.final_outputs || [];
     const finals = finalList.map((f, i) => `
@@ -939,13 +955,14 @@ async function showExecution(id) {
       ${x.parent ? `<div class="link-banner">Part of <a class="mono" href="#/exec/${encodeURIComponent(x.parent.execution)}">${esc(x.parent.execution)}</a> · pipeline node <b>${esc(x.parent.node_id)}</b>${x.section ? ` · section <b>${esc(x.section.from || 'entry')}</b> → <b>${esc(x.section.until || 'end')}</b>` : ''}<div class="muted">Restart or rerun the parent execution from that node to run this pipeline again.</div></div>` : ''}
       ${diagram ? `<div class="execution-diagram">${diagram}</div>` : ''}
       ${x.error ? `<div class="err-banner">${esc(x.error)}</div>` : ''}
+      ${decisions.join('')}
       ${renderSurfaced(x)}
       ${renderRecovery(x)}
       <div class="card"><label style="margin-top:0">Input</label><pre class="out">${esc(x.input)}</pre>
       ${x.params && Object.keys(x.params).length ? `<label>Parameters</label><table class="params-table"><tbody>${Object.keys(x.params).sort().map(k => `<tr><td class="mono">${esc(k)}</td><td>${x.params[k] === '' ? '<span class="muted">(empty)</span>' : esc(x.params[k])}</td></tr>`).join('')}</tbody></table>` : ''}
       ${renderFiles(x)}</div>
-      <h2 style="font-size:16px;margin:20px 0 10px">Agent runs</h2>
-      ${runs || '<div class="muted">No runs yet.</div>'}
+      ${runs.length || !decisions.length ? '<h2 style="font-size:16px;margin:20px 0 10px">Agent runs</h2>' : ''}
+      ${runs.join('') || (decisions.length ? '' : '<div class="muted">No runs yet.</div>')}
       ${renderChunks(x, !!pipelineDefinition && pipelineDefinition.nodes.some(n => n.chunks && n.chunks.enabled))}
       ${finals ? `<div class="results-head"><h2 style="font-size:16px;margin:0">Results</h2>${copyAll}</div>${finals}` : ''}`;
     restoreViewState(state);
@@ -1029,7 +1046,7 @@ function renderRun(x, r) {
         <button class="secondary" onclick="restartInterruptedRun('${esc(x.id)}','${esc(r.id)}', this)">Retry from here</button>
         <span class="muted">${r.session ? 'Starts a new execution that resumes this session; completed turns and chunks are kept.' : 'Starts a new execution from this call using its saved input; completed work elsewhere is reused.'}</span>
       </div>` : ''}
-    ${r.input ? `<details data-key="${esc(r.id)}:input"><summary>input</summary><pre class="out">${esc(r.input)}</pre></details>` : ''}
+    ${r.input ? `<details data-key="${esc(r.id)}:input" ${waiting && r.type === 'approval' ? 'open' : ''}><summary>input</summary><pre class="out">${esc(r.input)}</pre></details>` : ''}
     ${r.context ? renderContext(r) : ''}
     ${r.session ? renderSession(r) : ''}
     ${stages}
@@ -1914,7 +1931,8 @@ async function showWatchers() {
   }
   if (location.hash !== '#/watchers') return;
   $main.innerHTML = `<div class="topline"><div><h2>Watchers</h2>
-    <div class="page-sub">Configure command pollers. Saved changes require a server restart; this page does not show live status.</div></div>
+    <div class="page-sub">Watchers poll command output in <code>signalbox.yaml</code>. Saved changes require a server restart; this page does not show live status.
+    For schedules, directories, databases or APIs, see <a href="#/triggers">Triggers</a>.</div></div>
     <div><button id="watcher-reload" type="button" class="secondary">Reload</button>
     <button id="watcher-new" type="button">New watcher</button></div></div>
     <div id="watcher-error" class="err-banner settings-error" role="alert" hidden></div>
@@ -2034,13 +2052,11 @@ async function showTriggers() {
   
   const triggers = triggersData.triggers || [];
   
-  if (triggers.length === 0) {
-    $main.innerHTML = '<h2>Triggers</h2><div class="topline"><button class="secondary sm" id="reload-triggers-btn">Reload</button></div><div class="card muted">No triggers configured. Configure triggers in <code>triggers.yaml</code> in your project directory.</div>';
-    document.getElementById('reload-triggers-btn').addEventListener('click', reloadTriggers);
-    return;
-  }
-  
-  const html = ['<div class="topline"><h2>Triggers</h2><button class="secondary sm" id="reload-triggers-btn">Reload</button></div>'];
+  const html = [`<div class="topline"><div><h2>Triggers</h2>
+    <div class="page-sub">Configure schedules, directory watches, database and API polls in <code>triggers.yaml</code>, then reload.
+    To poll command output, see <a href="#/watchers">Watchers</a>.</div></div>
+    <button class="secondary sm" id="reload-triggers-btn">Reload</button></div>`];
+  if (!triggers.length) html.push('<div class="card muted">No triggers configured.</div>');
   
   triggers.forEach((t, i) => {
     const statusClass = t.status === 'active' ? 'status-active' : t.status === 'error' ? 'status-error' : 'status-inactive';
@@ -2056,11 +2072,13 @@ async function showTriggers() {
         configInfo = `<div class="mono">Directory: ${esc(t.directory || '—')}</div><div class="mono">Pattern: ${esc(t.pattern || '—')}</div>`;
         break;
       case 'database_poll':
-        configInfo = `<div class="mono">Database: ${esc(t.database || '—')}</div><div class="muted">Poll interval: ${t.poll_interval || 60}s</div>`;
+        configInfo = `<div class="mono">Database: ${esc(t.database || '—')}</div>`;
         break;
-      default:
-        configInfo = `<div class="muted">Type: ${esc(t.type)}</div>`;
+      case 'api_poll':
+        configInfo = `<div class="mono">URL: ${esc(t.method)} ${esc(t.url || '—')}</div>`;
+        break;
     }
+    if (t.poll_interval != null) configInfo += `<div class="muted">Poll interval: ${esc(t.poll_interval)}s</div>`;
     
     const lastExec = t.last_execution;
     const nextExec = t.next_execution;
@@ -2068,7 +2086,7 @@ async function showTriggers() {
     let execInfo = '';
     if (lastExec) {
       const startTime = new Date(lastExec.started_at);
-      execInfo = `<div class="muted small">Last: ${startTime.toLocaleString()} (${lastExec.status})</div>`;
+      execInfo = `<div class="muted small">Last: ${startTime.toLocaleString()} (${esc(lastExec.status)})</div>`;
     }
     if (nextExec) {
       const nextTime = new Date(nextExec);
@@ -2078,14 +2096,14 @@ async function showTriggers() {
       execInfo += `<div class="err-banner small">${esc(t.last_error)}</div>`;
     }
     
-    const typeLabel = t.type === 'watch_directory' ? 'File Watcher' : t.type === 'database_poll' ? 'Database Poll' : t.type === 'schedule' ? 'Schedule' : t.type;
+    const typeLabel = {watch_directory: 'File Watcher', database_poll: 'Database Poll', schedule: 'Schedule', api_poll: 'API Poll', manual: 'Manual'}[t.type] || t.type;
     
     html.push(`<div class="card">
       <div class="topline">
         <div>
           <div><b>${esc(t.id)}</b> <span class="pill ${statusClass}">${statusLabel}</span> ${t.enabled ? '<span class="pill" style="color: var(--ok);">● Enabled</span>' : '<span class="pill" style="color: var(--muted);">○ Disabled</span>'}</div>
           <div class="muted">Pipeline: <code>${esc(t.pipeline)}</code></div>
-          <div class="muted">Type: ${typeLabel}</div>
+          <div class="muted">Type: ${esc(typeLabel)}</div>
           ${configInfo}
           ${execInfo}
         </div>

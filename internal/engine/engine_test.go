@@ -445,6 +445,76 @@ agents:
 	}
 }
 
+func TestParallelHumanWaitStatus(t *testing.T) {
+	release := make(chan struct{})
+	first := true
+	eng := newTestEngine(t, `
+name: p
+entry: start
+agents:
+  - id: start
+    runtime: mock
+    handoff: [review, edit, failure, busy]
+  - id: review
+    type: approval
+  - id: edit
+    type: manual_edit
+  - id: failure
+    runtime: boom
+  - id: busy
+    runtime: busy
+`, map[string]func(context.Context, runtime.Request) (string, error){
+		"boom": func(context.Context, runtime.Request) (string, error) {
+			if first {
+				first = false
+				return "", fmt.Errorf("fail")
+			}
+			return "retried", nil
+		},
+		"busy": func(context.Context, runtime.Request) (string, error) { <-release; return "done", nil },
+		"mock": func(context.Context, runtime.Request) (string, error) { return "ok", nil },
+	})
+	defer func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+	}()
+	id, err := eng.Start("p", "x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed := waitForRetry(t, eng, id)
+	waitFor(t, "parallel gates", func() bool {
+		return len(eng.WaitingApprovals(id)) == 1 && len(eng.WaitingManualEdits(id)) == 1
+	})
+	check := func(want Status) {
+		t.Helper()
+		if e, err := eng.Get(id); err != nil || e.Status != want {
+			t.Fatalf("want %s: %+v, %v", want, e, err)
+		}
+	}
+	check(StatusWaitingApproval)
+	if err := eng.Approve(id, eng.WaitingApprovals(id)[0].ID, true, "user", ""); err != nil {
+		t.Fatal(err)
+	}
+	check(StatusWaitingManualEdit)
+	if err := eng.SubmitManualEdit(id, eng.WaitingManualEdits(id)[0].ID, "edited", "user"); err != nil {
+		t.Fatal(err)
+	}
+	check(StatusWaitingRetry)
+	if err := eng.Retry(id, failed.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(StatusRunning)
+	close(release)
+	e := waitDone(t, eng, id)
+	if e.Status != StatusCompleted || findRun(t, e, "failure").WaitMS == nil {
+		t.Fatalf("execution after retry: %+v", e)
+	}
+}
+
 func TestManualEditFlow(t *testing.T) {
 	eng := newTestEngine(t, `
 name: p
@@ -754,8 +824,8 @@ agents:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if exec.Status != StatusRunning {
-		t.Fatalf("execution status after rejection = %s, want running", exec.Status)
+	if exec.Status != StatusWaitingApproval {
+		t.Fatalf("execution status after rework = %s, want waiting_approval", exec.Status)
 	}
 	if err := eng.Approve(id, review2Retry.ID, true, "reviewer", "approved revision"); err != nil {
 		t.Fatal(err)
@@ -1038,8 +1108,8 @@ agents:
 	if !strings.Contains(failed.Error, "kaboom") {
 		t.Fatalf("run error = %q", failed.Error)
 	}
-	if exec, _ := eng.Get(id); exec.Status != StatusRunning {
-		t.Fatalf("execution status while awaiting retry = %s, want running", exec.Status)
+	if exec, _ := eng.Get(id); exec.Status != StatusWaitingRetry {
+		t.Fatalf("execution status while awaiting retry = %s, want waiting_retry", exec.Status)
 	}
 	if got := eng.List()[0].Retrying; got != 1 {
 		t.Fatalf("summary waiting_retries = %d, want 1", got)

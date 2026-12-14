@@ -6,7 +6,7 @@
 
 Building from source requires Go 1.25 or newer. The scaffolded default pipeline
 uses the `mock` runtime, so no AI credentials are needed to try it. Its bundled
-word-count plugin requires Python 3 available as `python` on `PATH`; no extra
+word-count plugin requires Python 3 available as `python` or `python3` on `PATH`; no extra
 Python packages are needed. For real runtimes, install/authenticate the
 relevant CLI or set the API key environment variable configured for the
 OpenAI-compatible runtime. Code and plugin steps require their language's

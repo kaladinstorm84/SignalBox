@@ -14,6 +14,7 @@ import (
 	"log"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -844,42 +845,10 @@ func (s *Server) handleGetTriggers(w http.ResponseWriter, r *http.Request) {
 	}
 
 	triggerList := s.triggerManager.GetTriggers()
-	var triggers []map[string]interface{}
+	triggers := make([]map[string]interface{}, 0, len(triggerList))
 
 	for _, trigger := range triggerList {
-		config := map[string]interface{}{
-			"id":       trigger.ID,
-			"type":     trigger.Type,
-			"pipeline": trigger.Pipeline,
-			"status":   trigger.Status,
-			"enabled":  trigger.IsEnabled(),
-		}
-
-		// Add type-specific config
-		if trigger.Config != nil {
-			switch trigger.Type {
-			case "schedule":
-				config["config_type"] = "schedule"
-			case "watch_directory":
-				config["config_type"] = "file_watcher"
-			case "database_poll":
-				config["config_type"] = "database_poll"
-			case "api_poll":
-				config["config_type"] = "api_poll"
-			}
-		}
-
-		if trigger.LastExecution != nil {
-			config["last_execution"] = trigger.LastExecution
-		}
-		if trigger.NextExecution != nil {
-			config["next_execution"] = trigger.NextExecution.Format(time.RFC3339)
-		}
-		if trigger.LastError != "" {
-			config["last_error"] = trigger.LastError
-		}
-
-		triggers = append(triggers, config)
+		triggers = append(triggers, triggerResponse(trigger))
 	}
 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
@@ -901,24 +870,35 @@ func (s *Server) handleGetTrigger(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	writeJSON(w, http.StatusOK, triggerResponse(trigger))
+}
+
+// Explicitly allowlist display fields: config can contain SQL, credentials and payloads.
+func triggerResponse(trigger *triggers.Trigger) map[string]interface{} {
 	config := map[string]interface{}{
 		"id":       trigger.ID,
 		"type":     trigger.Type,
 		"pipeline": trigger.Pipeline,
 		"status":   trigger.Status,
+		"enabled":  trigger.IsEnabled(),
 	}
 
-	// Add type-specific config
-	if trigger.Config != nil {
-		switch trigger.Type {
-		case "schedule":
-			config["config_type"] = "schedule"
-		case "watch_directory":
-			config["config_type"] = "file_watcher"
-		case "database_poll":
-			config["config_type"] = "database_poll"
-		case "api_poll":
-			config["config_type"] = "api_poll"
+	switch c := trigger.Config.(type) {
+	case *triggers.ScheduleConfig:
+		config["config_type"] = "schedule"
+		config["cron"], config["timezone"] = c.Cron, c.Timezone
+	case *triggers.FileWatcherConfig:
+		config["config_type"] = "file_watcher"
+		config["directory"], config["pattern"] = c.Directory, c.Pattern
+		config["poll_interval"] = c.PollInterval
+	case *triggers.DatabasePollConfig:
+		config["config_type"] = "database_poll"
+		config["database"], config["poll_interval"] = c.Database, c.PollInterval
+	case *triggers.APIPollerConfig:
+		config["config_type"] = "api_poll"
+		config["method"], config["poll_interval"] = c.Method, c.PollInterval
+		if u, err := url.Parse(c.URL); err == nil && u.Host != "" && (u.Scheme == "https" || u.Scheme == "http") {
+			config["url"] = u.Scheme + "://" + u.Host + u.EscapedPath()
 		}
 	}
 
@@ -932,7 +912,7 @@ func (s *Server) handleGetTrigger(w http.ResponseWriter, r *http.Request) {
 		config["last_error"] = trigger.LastError
 	}
 
-	writeJSON(w, http.StatusOK, config)
+	return config
 }
 
 func (s *Server) handleGetTriggerExecutions(w http.ResponseWriter, r *http.Request) {

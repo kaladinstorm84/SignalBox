@@ -118,6 +118,12 @@ type StartOptions struct {
 // parameters are validated before anything runs.
 func (eng *Engine) StartWith(opts StartOptions) (string, error) {
 	if eng.launchWorker != nil {
+		eng.mu.Lock()
+		_, known := eng.pipelines[opts.Pipeline]
+		eng.mu.Unlock()
+		if !known {
+			return "", fmt.Errorf("unknown pipeline %q", opts.Pipeline)
+		}
 		return eng.launchWorker(WorkerRequest{Op: "start", Start: opts})
 	}
 	eng.mu.Lock()

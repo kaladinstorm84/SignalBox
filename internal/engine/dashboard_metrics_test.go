@@ -42,9 +42,17 @@ func TestDashboardAnalytics(t *testing.T) {
 					Runs:       []*NodeRun{{NodeID: "work", StartedAt: &created, FinishedAt: timestamp(created.Add(500 * time.Millisecond))}}}
 				if i == 0 {
 					e.Runs[0].Retries = 1
-					e.Runs[0].CallAttempts = []CallAttempt{{Error: "failed"}, {}}
+					wait := 125.0
+					e.Runs[0].WaitMS = &wait
+					e.Runs[0].CallAttempts = []CallAttempt{
+						{Error: "failed", StartedAt: created, FinishedAt: timestamp(created.Add(100 * time.Millisecond))},
+						{StartedAt: created.Add(250 * time.Millisecond), FinishedAt: timestamp(created.Add(450 * time.Millisecond))},
+					}
 					e.Runs = append(e.Runs, &NodeRun{NodeID: "reused", ReusedFrom: "old", Retries: 5,
 						StartedAt: &created, FinishedAt: timestamp(now), CallAttempts: []CallAttempt{{Error: "old"}}})
+				}
+				if i == 1 {
+					e.Runs[0].Type = pipeline.TypeApproval
 				}
 				if i == 2 {
 					// Invalid timing still contributes to outcomes, not durations.
@@ -82,6 +90,15 @@ func TestDashboardAnalytics(t *testing.T) {
 			assertNear("median", m.Duration.Median, 3500)
 			assertNear("average", m.Duration.Average, 3500)
 			assertNear("p95", m.Duration.P95, 6000)
+			assertNear("wait median", m.WaitDuration.Median, 312.5)
+			assertNear("wait p95", m.WaitDuration.P95, 500)
+			assertNear("agent median", m.AgentDuration.Median, 300)
+			assertNear("pipeline agent", a.Pipelines[0].AgentDuration.P95, 300)
+			assertNear("daily wait", a.Daily[len(a.Daily)-1].WaitDuration.Median, 312.5)
+			assertNear("node agent", a.SlowNodes[0].AgentDuration.P95, 300)
+			if m.WaitDuration.Samples != 2 || m.AgentDuration.Samples != 1 {
+				t.Fatalf("unexpected timing samples: %+v", m)
+			}
 			if m.Duration.Samples != 4 || m.Retried != 1 || m.Recovered != 1 || m.CallAttempts != 2 || m.FailedCalls != 1 {
 				t.Fatalf("reliability = %+v", m)
 			}

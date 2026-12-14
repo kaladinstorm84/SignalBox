@@ -49,7 +49,7 @@ SignalBox supports event-driven execution through the triggers system:
 - **[Features](../features/)** — How to use architectural components
 - **[Implementation Guides](../implementation/)** — Detailed guides for specific systems
 - **[Auto-Revision](../implementation/AUTO_REVISION.md)** — Quality gates and automatic rework
-- **[Development](../reference/development.md)** — Contributing to core systems
+- **[Development](../../../help/development.md)** — Contributing to core systems
 
 ---
 

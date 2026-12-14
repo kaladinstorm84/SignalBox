@@ -156,13 +156,11 @@ func (sr *ScheduleRunner) updateNextExecution(triggerID string) {
 		return
 	}
 
-	trigger := sr.manager.GetTrigger(triggerID)
-	if trigger == nil {
-		return
+	sr.manager.mu.Lock()
+	defer sr.manager.mu.Unlock()
+	if trigger := sr.manager.triggers[triggerID]; trigger != nil {
+		trigger.NextExecution = &entry.Next
 	}
-
-	nextTime := entry.Next
-	trigger.NextExecution = &nextTime
 }
 
 // UpdateTrigger updates a trigger's schedule (dynamic updates).
@@ -200,7 +198,9 @@ func (sr *ScheduleRunner) DisableTrigger(triggerID string) {
 		sr.cron.Remove(entryID)
 		delete(sr.entries, triggerID)
 
-		trigger := sr.manager.GetTrigger(triggerID)
+		sr.manager.mu.Lock()
+		defer sr.manager.mu.Unlock()
+		trigger := sr.manager.triggers[triggerID]
 		if trigger != nil {
 			trigger.NextExecution = nil
 		}

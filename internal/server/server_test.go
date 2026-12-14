@@ -401,6 +401,50 @@ agents:
 	}
 }
 
+func TestServeAcceptsWildcardAddress(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel() // Exercise startup without keeping a listener open.
+	s := New(nil, "test", nil, nil, nil)
+	if err := s.ListenAndServe(ctx, "0.0.0.0:0"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartWorkerPreflight(t *testing.T) {
+	eng, err := engine.New(nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	launches := 0
+	eng.SetWorkerLauncher(func(req engine.WorkerRequest) (string, error) {
+		launches++
+		return "test-run", nil
+	})
+	handler := New(eng, "test", func() (map[string]*pipeline.Pipeline, error) {
+		return map[string]*pipeline.Pipeline{"demo": {Name: "demo"}}, nil
+	}, nil, nil).Handler()
+	for _, tc := range []struct {
+		site, name string
+		want       int
+	}{
+		{"", "nope", http.StatusBadRequest},
+		{"same-origin", "demo", http.StatusCreated},
+		{"cross-site", "demo", http.StatusCreated},
+		{"", "demo", http.StatusCreated},
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/api/executions", strings.NewReader(`{"pipeline":"`+tc.name+`"}`))
+		if tc.site != "" {
+			req.Header.Set("Sec-Fetch-Site", tc.site)
+		}
+		w := httptest.NewRecorder()
+		before := launches
+		handler.ServeHTTP(w, req)
+		if w.Code != tc.want || (launches > before) != (tc.want == http.StatusCreated) {
+			t.Errorf("%+v: HTTP %d, launches %d, %s", tc, w.Code, launches-before, w.Body.String())
+		}
+	}
+}
+
 func TestStartExecutionReloadsPipelines(t *testing.T) {
 	oldPipeline, err := pipeline.Parse([]byte(`
 name: demo

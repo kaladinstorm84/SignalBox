@@ -625,7 +625,7 @@ function ManualTriggerExecutorPage({ triggerId }) {
 - **Colors**: Follow existing SignalBox theme
 - **Status**: 🟢 Green (success), 🟡 Yellow (pending), 🔴 Red (error)
 - **Font**: Monospace for execution IDs, timestamps, JSON output
-- **Layout**: Responsive grid (mobile, tablet, desktop)
+- **Layout**: Responsive grid for wide and narrow local desktop windows
 
 ---
 

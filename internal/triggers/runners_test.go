@@ -1,11 +1,84 @@
 package triggers
 
 import (
+	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
+
+func TestMissingTriggerPathsRecover(t *testing.T) {
+	root := t.TempDir()
+	const config = `triggers:
+  - {id: files, type: watch_directory, pipeline: default, directory: inbox, pattern: "*.pdf", poll_interval: 600}
+  - {id: db, type: database_poll, pipeline: default, database: items.db, query: "SELECT id FROM items", poll_interval: 600}
+`
+	if err := os.WriteFile(filepath.Join(root, "triggers.yaml"), []byte(config), 0600); err != nil {
+		t.Fatal(err)
+	}
+	m := NewManager(root, "")
+	if err := m.Load(); err != nil {
+		t.Fatal(err)
+	}
+	files, dbs := NewFileWatcherRunner(m), NewDatabasePollRunner(m)
+	if err := files.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer files.Stop()
+	if err := dbs.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer dbs.Stop()
+	checkErrors := func() {
+		t.Helper()
+		for id, name := range map[string]string{"files": "inbox", "db": "items.db"} {
+			if got := m.GetTrigger(id); got.Status != StatusError || !strings.Contains(got.LastError, name) {
+				t.Fatalf("missing %s: %+v", name, got)
+			}
+		}
+	}
+	checkErrors()
+	if err := m.SetTriggerEnabled("files", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.GetTrigger("files"); got.Status != StatusInactive {
+		t.Fatalf("disabled file watcher: %+v", got)
+	}
+	if err := m.SetTriggerEnabled("files", true); err != nil {
+		t.Fatal(err)
+	}
+	checkErrors()
+	files.TriggerNow("files")
+	dbs.TriggerNow("db")
+	checkErrors()
+	path := filepath.Join(root, "items.db")
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("poll created missing SQLite database")
+	}
+	if err := os.Mkdir(filepath.Join(root, "inbox"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE items(id INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	files.TriggerNow("files")
+	dbs.TriggerNow("db")
+	for _, got := range m.GetTriggers() {
+		if got.Status != StatusActive || got.LastError != "" {
+			t.Fatalf("poll did not recover: %+v", got)
+		}
+	}
+	if len(m.ExecutionQueue()) != 0 {
+		t.Fatal("path checks fired a pipeline")
+	}
+}
 
 func TestScheduleRunner(t *testing.T) {
 	tmpDir := t.TempDir()
@@ -152,6 +225,13 @@ func TestOrchestrator(t *testing.T) {
 		t.Fatalf("failed to start orchestrator: %v", err)
 	}
 	defer orch.Stop()
+
+	if err := orch.Restart(); err != nil {
+		t.Fatal(err)
+	}
+	if orch.GetFileWatcherRunner().ctx.Err() != nil || orch.GetDatabasePollRunner().ctx.Err() != nil {
+		t.Fatal("reload left path pollers canceled")
+	}
 
 	// Check status
 	status := orch.Status()
