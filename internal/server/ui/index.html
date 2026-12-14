@@ -4,17 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SignalBox</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='14' y='4' width='3' height='25' fill='%23d8cfb6'/%3E%3Crect x='6' y='27' width='19' height='3' rx='1' fill='%23c9a34a'/%3E%3Crect x='17' y='7' width='13' height='4' fill='%23d6372c'/%3E%3Crect x='25' y='7' width='2' height='4' fill='%23f4eedc'/%3E%3Ccircle cx='15.5' cy='14' r='2.2' fill='%2346d27a'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%23173a40'/%3E%3Cpath d='M7 25h8l6-14h8M15 25h14' fill='none' stroke='%2375e5d5' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='21' cy='11' r='3' fill='%2367df9a'/%3E%3Ccircle cx='15' cy='25' r='3' fill='%2343d5c1'/%3E%3C/svg%3E">
 <style>
-  /* Theme: the inside of a mechanical railway signal box at night — Brunswick
-     green panelling, cream enamel signage, brass fittings, a colour-coded
-     lever frame, block-instrument lamps, and an illuminated track diagram. */
+  /* Digital control-centre palette, with signal aspects and track accents. */
   :root {
-    --bg: #0e1813; --bg2: #14231b; --bg3: #1b2f24; --border: #2b4436;
-    --text: #ece4cf; --muted: #93a596; --accent: #c9a34a; --accent2: #e2c26f;
-    --ok: #46d27a; --warn: #f0b432; --err: #e2463a; --purple: #5b93d6;
-    --cream: #efe6cf; --enamel: #10331f; --diagram: #0a0f0c; --rail: #d9d4c4;
-    --sign: "Gill Sans", "Gill Sans MT", "Gill Sans Nova", "Trebuchet MS", Calibri, sans-serif;
+    --bg: #0b121a; --bg2: #121e29; --bg3: #1b2b38; --border: #2b4050;
+    --text: #e7f0f3; --muted: #a0b3bd; --accent: #43d5c1; --accent2: #75e5d5;
+    --ok: #67df9a; --warn: #f3c15b; --err: #ff7774; --purple: #a5baff;
+    --cream: #e7f0f3; --enamel: #102530; --diagram: #09141c; --rail: #668d9a;
+    --sign: "Segoe UI", -apple-system, BlinkMacSystemFont, sans-serif;
   }
   * { box-sizing: border-box; }
   body {
@@ -24,43 +22,33 @@
   a { color: var(--accent2); text-decoration: none; }
   a:hover { text-decoration: underline; }
   .github-link {
-    position: fixed; right: 16px; bottom: 16px; z-index: 10;
-    padding: 8px 12px; border: 1px solid var(--border); border-radius: 6px;
-    background: var(--bg2); box-shadow: 0 2px 8px rgba(0,0,0,.3);
+    align-self: flex-start; margin: 14px 10px 0; color: var(--muted); font-size: 12px;
   }
   .github-link:focus-visible { outline: 2px solid var(--accent2); outline-offset: 3px; }
   .layout { display: flex; min-height: 100vh; min-width: 0; }
 
-  /* Sidebar: timber-panelled box wall with a lever frame. */
   .sidebar {
-    width: 236px; flex-shrink: 0; border-right: 1px solid #000;
-    background:
-      repeating-linear-gradient(90deg, rgba(255,255,255,.018) 0 2px, transparent 2px 38px),
-      linear-gradient(180deg, #1a2c22, #111d17);
-    padding: 18px 14px; display: flex; flex-direction: column; gap: 4px;
+    width: 236px; flex-shrink: 0; border-right: 1px solid var(--border);
+    background: #101b25;
+    padding: 22px 14px; display: flex; flex-direction: column; gap: 4px;
   }
   .nameboard {
-    display: flex; align-items: center; gap: 10px; margin-bottom: 22px; padding: 10px 12px;
-    background: var(--enamel); border-radius: 4px; color: var(--cream);
-    border: 2px solid var(--cream); box-shadow: 0 0 0 3px var(--enamel), 0 6px 14px rgba(0,0,0,.45);
+    display: flex; align-items: center; gap: 12px; margin-bottom: 24px; padding: 8px 10px;
+    color: var(--text);
   }
-  .nameboard svg { width: 30px; height: 34px; flex-shrink: 0; }
-  .nameboard .arm { transform-origin: 16px 9px; transition: transform .5s cubic-bezier(.5,1.6,.5,1); }
-  .nameboard:hover .arm { transform: rotate(-40deg); }
-  .nameboard .lamp { transition: fill .3s; }
-  .nameboard:hover .lamp { fill: var(--ok); }
-  .nameboard h1 { font: 700 17px/1.1 var(--sign); margin: 0; letter-spacing: 2px; text-transform: uppercase; }
-  .nameboard .sub { font: 11px/1.3 var(--sign); letter-spacing: 1px; text-transform: uppercase; opacity: .75; margin-top: 3px; }
+  .nameboard svg { width: 36px; height: 36px; flex-shrink: 0; }
+  .nameboard h1 { font: 700 17px/1.1 var(--sign); margin: 0; letter-spacing: .3px; }
+  .nameboard .sub { font: 11px/1.3 var(--sign); letter-spacing: .7px; text-transform: uppercase; color: var(--muted); margin-top: 5px; overflow-wrap: anywhere; }
 
-  .nav { display: flex; flex-direction: column; gap: 2px; padding-bottom: 10px;
-         border-bottom: 4px solid var(--accent); border-radius: 0 0 2px 2px;
-         box-shadow: 0 3px 0 #6d5626; }
+  .nav { display: flex; flex-direction: column; gap: 3px; padding-bottom: 14px;
+         border-bottom: 1px solid var(--border); }
   .nav a {
-    display: flex; align-items: center; gap: 12px; padding: 8px 10px; border-radius: 6px;
-    color: var(--text); font-weight: 500; text-decoration: none;
+    display: flex; align-items: center; gap: 12px; padding: 10px 12px; border-radius: 7px;
+    color: var(--muted); font-weight: 600; text-decoration: none;
   }
-  .nav a:hover { background: rgba(255,255,255,.04); }
-  .nav a.active { background: rgba(201,163,74,.1); color: var(--accent2); }
+  .nav a:hover { background: var(--bg3); color: var(--text); }
+  .nav a.active { background: rgba(67,213,193,.12); color: var(--accent2); }
+  .nav a:focus-visible { outline: 2px solid var(--accent2); outline-offset: -2px; }
   .registry-tabs { display: flex; gap: 8px; border-bottom: 1px solid var(--border); margin-bottom: 18px; }
   .registry-tabs a { padding: 10px 18px; border-bottom: 3px solid transparent; color: var(--muted); }
   .registry-tabs a[aria-current="page"] { color: var(--accent2); border-bottom-color: var(--accent); }
@@ -71,53 +59,44 @@
   .pipeline-menu-list { max-height: 36vh; overflow-y: auto; }
   .nav .pipeline-menu a { display: block; padding: 6px 8px; font-size: 12px; overflow-wrap: anywhere; }
   .pipeline-menu [hidden], .nav .pipeline-menu a[hidden] { display: none; }
-  .station-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 24px; margin: 24px 0; }
-  .station-link { min-width: 0; color: var(--text); text-align: center; padding: 10px 6px; border-radius: 6px; }
-  .station-link:hover { text-decoration: none; background: var(--bg2); }
+  .station-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); gap: 14px; margin: 24px 0; }
+  .station-link { min-width: 0; color: var(--text); text-align: left; padding: 18px; border: 1px solid var(--border); background: var(--bg2); border-radius: 10px; }
+  .station-link:hover { text-decoration: none; border-color: var(--accent); background: var(--bg3); }
   .station-sign {
-    position: relative; isolation: isolate; display: block; margin: 12px 4px 20px; padding: 14px 18px;
-    background: #204568; color: var(--cream); border: 3px solid var(--cream); border-radius: 999px;
-    box-shadow: 0 0 0 2px #090f14, 0 5px 10px rgba(0,0,0,.4);
-    font: 600 20px/1.2 var(--sign); letter-spacing: 2px; text-transform: uppercase; overflow-wrap: anywhere;
+    display: block; margin: 0 0 12px; padding: 0 0 12px;
+    color: var(--text); border-bottom: 2px solid var(--accent);
+    font: 600 17px/1.3 var(--sign); overflow-wrap: anywhere;
   }
-  .station-sign::before {
-    content: ""; position: absolute; z-index: -1; inset: -12px 20%; border: 3px solid var(--cream);
-    border-radius: 45px; background: #204568; box-shadow: 0 0 0 2px #090f14;
-  }
-  .station-sign::after { content: ""; position: absolute; z-index: -1; inset: 0; background: #204568; border-radius: inherit; }
-  .station-link:hover .station-sign { color: #fff; box-shadow: 0 0 0 2px var(--accent), 0 5px 14px rgba(0,0,0,.5); }
+  .station-link:hover .station-sign { color: var(--accent2); }
   .station-link:focus-visible, .pipeline-menu a:focus-visible { outline: 2px solid var(--accent2); outline-offset: 4px; }
   .station-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3;
                          overflow: hidden; color: var(--muted); margin-top: 6px; overflow-wrap: anywhere; }
   .station-grid [hidden] { display: none; }
-  .lever { position: relative; width: 18px; height: 34px; flex-shrink: 0; }
+  .lever { position: relative; width: 18px; height: 18px; flex-shrink: 0; }
   .lever::before {
-    content: ""; position: absolute; left: 6px; bottom: 6px; width: 6px; height: 28px; border-radius: 3px 3px 1px 1px;
-    background: var(--lever, #222); box-shadow: inset -2px 0 0 rgba(0,0,0,.35), inset 1px 0 0 rgba(255,255,255,.2);
-    transform-origin: 50% 100%; transition: transform .35s cubic-bezier(.4,1.5,.5,1);
+    content: ""; position: absolute; inset: 3px; border: 1px solid #66818e; border-radius: 50%;
+    background: #273e4b;
   }
   .lever::after {
-    content: attr(data-n); position: absolute; left: 1px; bottom: 0; width: 16px; height: 11px;
-    background: var(--cream); color: #1a1a1a; border-radius: 2px; font: 700 8.5px/11px var(--sign); text-align: center;
+    content: ""; position: absolute; left: 8px; top: 0; width: 2px; height: 18px;
+    background: #66818e; z-index: -1;
   }
-  .nav a.active .lever::before, .nav a:hover .lever::before { transform: rotate(-22deg); }
-  .lever.red { --lever: #c8322b; } .lever.yellow { --lever: #e3b225; } .lever.black { --lever: #1b1b1b; }
-  .lever.blue { --lever: #2874b8; } .lever.white { --lever: #f4eedc; }
+  .nav a.active .lever::before { border-color: var(--accent2); background: var(--accent); box-shadow: 0 0 10px rgba(67,213,193,.45); }
 
   .diagram-mini { margin-top: auto; padding-top: 18px; }
-  .diagram-mini .panel { background: var(--diagram); border: 1px solid #000; border-radius: 4px; padding: 8px; }
+  .diagram-mini .panel { background: var(--diagram); border: 1px solid var(--border); border-radius: 8px; padding: 8px; }
   .diagram-mini svg { display: block; width: 100%; height: 46px; }
   .diagram-mini .track { stroke: var(--rail); stroke-width: 2; fill: none; opacity: .55; }
   .diagram-mini .occupied { stroke: var(--err); stroke-width: 3; fill: none; stroke-dasharray: 26 400; animation: occupy 9s linear infinite; }
   @keyframes occupy { from { stroke-dashoffset: 26; } to { stroke-dashoffset: -230; } }
 
-  .main { flex: 1 1 0; min-width: 0; width: 100%; padding: 28px 36px 76px; }
-  h2 { margin: 0 0 4px; font: 600 22px/1.3 var(--sign); letter-spacing: .4px; }
+  .main { flex: 1 1 0; min-width: 0; width: 100%; padding: 32px 40px 76px; }
+  h2 { margin: 0 0 6px; font: 650 26px/1.3 var(--sign); letter-spacing: -.3px; }
   h2.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 18px; letter-spacing: 0; }
   .page-sub { color: var(--muted); margin-bottom: 22px; }
   .card {
-    background: var(--bg2); border: 1px solid var(--border); border-radius: 6px;
-    padding: 18px 20px; margin-bottom: 14px; box-shadow: inset 0 1px 0 rgba(255,255,255,.03), 0 2px 8px rgba(0,0,0,.25);
+    background: var(--bg2); border: 1px solid var(--border); border-radius: 10px;
+    padding: 20px 22px; margin-bottom: 14px; box-shadow: 0 8px 24px rgba(0,0,0,.12);
   }
   table { width: 100%; border-collapse: collapse; }
   th { text-align: left; color: var(--muted); font: 600 11.5px var(--sign); text-transform: uppercase;
@@ -148,26 +127,27 @@
 
   .muted { color: var(--muted); }
   .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
-  .params-form { margin-top: 14px; padding: 10px 12px 12px; border: 1px dashed rgba(201,163,74,.35); border-radius: 4px; }
+  .params-form { margin-top: 14px; padding: 10px 12px 12px; border: 1px dashed rgba(67,213,193,.35); border-radius: 4px; }
   .params-title { font: 600 11.5px var(--sign); text-transform: uppercase; color: var(--accent2); letter-spacing: .06em; }
   .params-form label { margin-top: 10px; }
   .req { color: var(--accent2); }
   .params-table td { padding: 4px 10px 4px 0; }
-  .dropzone { margin-top: 6px; padding: 14px; border: 1px dashed rgba(201,163,74,.45); border-radius: 4px; text-align: center; cursor: pointer; }
-  .dropzone.over, .dropzone:focus { border-color: var(--accent2); background: rgba(201,163,74,.08); outline: none; }
-  .file-chip { display: inline-flex; align-items: center; gap: 6px; margin: 8px 8px 0 0; padding: 3px 4px 3px 10px; border: 1px solid rgba(201,163,74,.3); border-radius: 4px; }
+  .dropzone { margin-top: 6px; padding: 14px; border: 1px dashed rgba(67,213,193,.45); border-radius: 4px; text-align: center; cursor: pointer; }
+  .dropzone.over, .dropzone:focus { border-color: var(--accent2); background: rgba(67,213,193,.08); }
+  .file-chip { display: inline-flex; align-items: center; gap: 6px; margin: 8px 8px 0 0; padding: 3px 4px 3px 10px; border: 1px solid rgba(67,213,193,.3); border-radius: 4px; }
   .files-note { margin-top: 6px; font-size: 12.5px; }
   .integrations { margin-top: 6px; font-size: 12.5px; }
 
-  /* Buttons: brass fittings; approve/retry pull "off", reject/cancel to danger. */
   button {
-    background: linear-gradient(180deg, var(--accent2), var(--accent)); color: #1d1606;
-    border: 1px solid #7a6127; border-radius: 5px; padding: 9px 16px;
-    font: 600 13.5px var(--sign); letter-spacing: .5px; cursor: pointer;
-    box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 2px 0 #5b4718;
+    background: var(--accent); color: #07231f;
+    border: 1px solid var(--accent); border-radius: 7px; padding: 9px 16px;
+    font: 650 13.5px var(--sign); cursor: pointer;
   }
   button:hover { filter: brightness(1.08); }
-  button:active { transform: translateY(1px); box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 1px 0 #5b4718; }
+  button:active { transform: translateY(1px); }
+  button:focus-visible, a:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible {
+    outline: 2px solid var(--accent2); outline-offset: 3px;
+  }
   button:disabled { opacity: .55; cursor: default; }
   button.secondary { background: var(--bg3); color: var(--text); border: 1px solid var(--border); box-shadow: none; }
   button.secondary:hover { border-color: var(--muted); }
@@ -189,12 +169,12 @@
   .results-head { display: flex; align-items: center; gap: 10px; margin: 20px 0 10px; }
   td.actions { white-space: nowrap; text-align: right; }
   td.actions button + button { margin-left: 6px; }
-  button.approve { background: linear-gradient(180deg, #5fe08e, #2fae5f); border-color: #1d6d3b; color: #06210f; box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 2px 0 #1d6d3b; }
+  button.approve { background: var(--ok); border-color: var(--ok); color: #06210f; box-shadow: none; }
   select, textarea, input[type=text], input[type=search] {
     width: 100%; background: var(--bg); color: var(--text); border: 1px solid var(--border);
     border-radius: 5px; padding: 9px 12px; font: inherit;
   }
-  select:focus, textarea:focus, input[type=text]:focus, input[type=search]:focus { outline: none; border-color: var(--accent); }
+  select:focus, textarea:focus, input[type=text]:focus, input[type=search]:focus { border-color: var(--accent); }
   textarea { min-height: 120px; resize: vertical; }
   .settings-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 16px 0 12px; }
   .settings-toolbar [role=status] { margin-left: auto; }
@@ -275,11 +255,9 @@
   .held .aspect { width: 12px; height: 12px; border-radius: 50%; background: var(--err); box-shadow: 0 0 8px var(--err); flex-shrink: 0; }
   .stage { border-left: 3px solid var(--purple); padding: 8px 12px; margin: 10px 0 0 4px; background: var(--bg3); border-radius: 0 6px 6px 0; }
 
-  /* Pipeline preview drawn like a printed signal-box track diagram: white
-     panel, black lines, coloured parallel tracks, oval agent markers, signal
-     heads for approvals and a numbered strip. Geometry is in flowDiagram(). */
-  .diagram-card { overflow-x: auto; background: #fbfbf8; border: 1px solid #d8d6cc; border-radius: 3px;
-                  box-shadow: 0 2px 0 rgba(0,0,0,.25), 0 8px 22px rgba(0,0,0,.35); }
+  /* Track geometry and signal aspects are drawn in flowDiagram(). */
+  .diagram-card { overflow-x: auto; background: #0e1a24; border: 1px solid var(--border); border-radius: 8px;
+                  box-shadow: 0 8px 24px rgba(0,0,0,.18); }
   .diagram-card svg { display: block; }
   .flow-note { margin-top: 6px; font-size: 12px; }
 
@@ -304,20 +282,20 @@
   .registry-grid > div { min-width: 0; }
   .registry-grid pre.out { max-width: 100%; overflow: auto; }
   .registry-grid .card { margin-bottom: 0; }
-  .pkg-row.selected td { background: rgba(201,163,74,.08); }
+  .pkg-row.selected td { background: rgba(67,213,193,.08); }
   .pkg-meta { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; font-size: 13px; margin: 8px 0; }
   .pkg-meta dt { color: var(--muted); } .pkg-meta dd { margin: 0; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
   .badge-installed { font-size: 11px; color: var(--ok); border: 1px solid var(--ok); border-radius: 3px; padding: 0 6px; margin-left: 6px; }
   @media (max-width: 900px) { .registry-grid { grid-template-columns: 1fr; } }
   .topline { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-  .toast { position: fixed; bottom: 68px; right: 20px; background: var(--enamel); color: var(--cream); border: 2px solid var(--cream);
-           font-family: var(--sign); letter-spacing: .5px; padding: 10px 18px; border-radius: 4px; opacity: 0; transition: opacity .25s; pointer-events: none; }
+  .toast { position: fixed; bottom: 68px; right: 20px; background: var(--bg3); color: var(--text); border: 1px solid var(--accent);
+           font-family: var(--sign); padding: 10px 18px; border-radius: 8px; opacity: 0; transition: opacity .25s; pointer-events: none; }
   .toast.show { opacity: 1; }
   .empty { text-align: center; color: var(--muted); padding: 40px 0; }
   .dashboard-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; margin-bottom: 24px; }
-  .dashboard-stats .card { margin: 0; border-top: 3px solid var(--accent); }
-  .dashboard-stats h3 { margin: 0; font: 600 14px var(--sign); letter-spacing: 1px; text-transform: uppercase; }
-  .dashboard-value { display: block; font: 600 42px/1.3 var(--sign); color: var(--accent2); margin: 8px 0; }
+  .dashboard-stats .card { margin: 0; border-top: 2px solid var(--accent); }
+  .dashboard-stats h3 { margin: 0; font: 600 11px var(--sign); letter-spacing: 1px; text-transform: uppercase; color: var(--muted); }
+  .dashboard-value { display: block; font: 650 36px/1.3 var(--sign); color: var(--text); margin: 10px 0; font-variant-numeric: tabular-nums; }
   .dashboard-board { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px; }
   .dashboard-board h3 { font: 600 18px var(--sign); margin: 0 0 14px; }
   .dashboard-run { padding: 12px 0; border-bottom: 1px solid var(--border); overflow-wrap: anywhere; }
@@ -370,10 +348,8 @@
     .pipeline-menu input { margin: 0; }
     .pipeline-menu-list { grid-column: 1 / -1; display: flex; overflow-x: auto; max-height: none; }
     .nav .pipeline-menu a { white-space: nowrap; }
-    .lever { width: 16px; height: 30px; }
-    .lever::before { left: 5px; bottom: 5px; width: 5px; height: 23px; }
-    .lever::after { width: 14px; }
     .diagram-mini { display: none; }
+    .github-link { margin: 8px 9px 12px; }
     .main { width: 100%; padding: 20px 14px 76px; }
     .execution-diagram .diagram-card { max-height: 320px; }
     .topline { align-items: center; }
@@ -393,19 +369,14 @@
 </style>
 </head>
 <body>
-<a class="github-link" href="https://github.com/kaladinstorm84/SignalBox" target="_blank" rel="noopener noreferrer">SignalBox on GitHub</a>
 <div class="layout">
   <aside class="sidebar">
     <div class="nameboard">
-      <svg viewBox="0 0 32 36" aria-hidden="true">
-        <rect x="14" y="4" width="3" height="28" fill="#d8cfb6"/>
-        <circle cx="15.5" cy="3" r="1.8" fill="#d8cfb6"/>
-        <rect x="7" y="31" width="17" height="3" rx="1" fill="#c9a34a"/>
-        <g class="arm">
-          <rect x="16" y="7" width="14" height="4" fill="#d6372c"/>
-          <rect x="25" y="7" width="2" height="4" fill="#f4eedc"/>
-        </g>
-        <circle class="lamp" cx="15.5" cy="15" r="2.3" fill="#e2463a"/>
+      <svg viewBox="0 0 36 36" aria-hidden="true">
+        <rect x="1" y="1" width="34" height="34" rx="9" fill="#173a40" stroke="#32655f"/>
+        <path d="M7 25h8l6-14h8M15 25h14" fill="none" stroke="#75e5d5" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <circle cx="21" cy="11" r="3" fill="#67df9a"/>
+        <circle cx="15" cy="25" r="3" fill="#43d5c1"/>
       </svg>
       <div><h1>SignalBox</h1><div class="sub" id="project-name"></div></div>
     </div>
@@ -442,6 +413,7 @@
         </svg>
       </div>
     </div>
+    <a class="github-link" href="https://github.com/kaladinstorm84/SignalBox" target="_blank" rel="noopener noreferrer">SignalBox on GitHub</a>
   </aside>
   <main class="main" id="main"></main>
 </div>
@@ -1438,9 +1410,10 @@ async function cancelExec(id, event) {
 // orchestrator stages and multi-target handoffs become parallel tracks that
 // rejoin (at the orchestrator's fan-in, at an agent several branches hand off
 // to, or after the stage) before continuing.
-const INK = '#151515';
-const TRACK_COLOURS = [INK, '#2fb44a', '#f08a24', '#2f6fd0'];
-const DIAGRAM_FONT = "'Arial Narrow','Helvetica Neue',Arial,sans-serif";
+const INK = '#d6e8ed';
+const DIAGRAM_SURFACE = '#1b2b38';
+const TRACK_COLOURS = ['#75e5d5', '#67df9a', '#f3c15b', '#a5baff'];
+const DIAGRAM_FONT = "'Segoe UI',Arial,sans-serif";
 const D = {curve: 34, gap: 20, lead: 54, pad: 28, top: 92, rowGap: 6, cell: 22, platform: 18};
 const measureCtx = document.createElement('canvas').getContext('2d');
 function pipelineLineLabel(n) {
@@ -1651,17 +1624,17 @@ function flowDiagram(p, execution = null) {
     const tip = n.type === 'ref' ? (it.missing ? `${n.id} (not defined)` : `continues at ${n.id}`) : `${it.num}. ${n.id} · ${n.type}${n.description ? ' — ' + n.description : ''}${sessionTip}${contextTip}${outputTip}${status ? ' · ' + status : ''}`;
     out.push(`<g class="node" data-node-id="${esc(n.id)}"><title>${esc(tip)}</title>`);
     if (n.type === 'orchestrator') {
-      out.push(`<rect x="${x}" y="${y - 11}" width="${it.w}" height="22" fill="#c8732a" stroke="#7a3f12" stroke-width="1" />`);
+      out.push(`<rect x="${x}" y="${y - 11}" width="${it.w}" height="22" fill="#294a53" stroke="#75e5d5" stroke-width="1" />`);
       text(mid, status ? y - 16 : y + 4, label, status ? 'label' : 'block', 'middle');
       text(mid, y + 23, it.num, 'num', 'middle');
     } else if (n.type === 'approval') {
       const sx = mid - 4;
       out.push(`<path d="M${sx} ${y}V${y - 18}" stroke="${INK}" stroke-width="1.4" />`,
         `<path d="M${sx - 6} ${y - 18}H${sx}" stroke="${INK}" stroke-width="1.4" />`,
-        `<rect x="${sx}" y="${y - 24}" width="26" height="12" rx="6" fill="#fff" stroke="${INK}" stroke-width="1.2" />`,
-        `<circle cx="${sx + 6}" cy="${y - 18}" r="3.8" fill="#e3261b" />`,
-        `<circle cx="${sx + 13}" cy="${y - 18}" r="3.2" fill="#fff" stroke="${INK}" stroke-width=".9" />`,
-        `<circle cx="${sx + 20}" cy="${y - 18}" r="3.2" fill="#fff" stroke="${INK}" stroke-width=".9" />`);
+        `<rect x="${sx}" y="${y - 24}" width="26" height="12" rx="6" fill="${DIAGRAM_SURFACE}" stroke="${INK}" stroke-width="1.2" />`,
+        `<circle cx="${sx + 6}" cy="${y - 18}" r="3.8" fill="#ff7774" />`,
+        `<circle cx="${sx + 13}" cy="${y - 18}" r="3.2" fill="${DIAGRAM_SURFACE}" stroke="${INK}" stroke-width=".9" />`,
+        `<circle cx="${sx + 20}" cy="${y - 18}" r="3.2" fill="${DIAGRAM_SURFACE}" stroke="${INK}" stroke-width=".9" />`);
       text(mid, y - 30, label, 'label', 'middle');
       text(mid, y + 19, it.num, 'num', 'middle');
     } else if (n.type === 'ref') {
@@ -1671,23 +1644,23 @@ function flowDiagram(p, execution = null) {
       // An interchange: one ring per participant inside a long station capsule.
       const names = n.participants || [];
       const capsule = names.length * 12 + 10;
-      out.push(`<rect x="${mid - capsule / 2}" y="${y - 8}" width="${capsule}" height="16" rx="8" fill="#fff" stroke="${INK}" stroke-width="2.2" />`);
-      names.forEach((_, i) => out.push(`<circle cx="${mid - capsule / 2 + 11 + i * 12}" cy="${y}" r="3.6" fill="#2f6fd0" stroke="${INK}" stroke-width=".8" />`));
+      out.push(`<rect x="${mid - capsule / 2}" y="${y - 8}" width="${capsule}" height="16" rx="8" fill="${DIAGRAM_SURFACE}" stroke="${INK}" stroke-width="2.2" />`);
+      names.forEach((_, i) => out.push(`<circle cx="${mid - capsule / 2 + 11 + i * 12}" cy="${y}" r="3.6" fill="#a5baff" stroke="${DIAGRAM_SURFACE}" stroke-width=".8" />`));
       text(mid, y - 13, label, 'label', 'middle');
       text(mid, y + 21, it.num, 'num', 'middle');
       names.forEach((name, i) => text(mid, y + 33 + i * 10, name, 'participant', 'middle'));
     } else if (n.type === 'pipeline') {
       // An interchange with another line: an amber capsule with a spur
       // leaving it, labelled with the pipeline it runs.
-      out.push(`<path d="M${mid + 10} ${y + 6}L${mid + 18} ${y + 14}H${mid + 26}" stroke="#d08a2f" stroke-width="3" fill="none" stroke-linecap="round" />`,
-        `<rect x="${mid - 23}" y="${y - 7}" width="46" height="14" rx="7" fill="#f6d9a8" stroke="${INK}" stroke-width="2.2" />`,
-        `<circle cx="${mid - 13}" cy="${y}" r="3.4" fill="#fff" stroke="${INK}" stroke-width="1.2" />`,
-        `<circle cx="${mid + 13}" cy="${y}" r="3.4" fill="#d08a2f" stroke="${INK}" stroke-width="1.2" />`);
+      out.push(`<path d="M${mid + 10} ${y + 6}L${mid + 18} ${y + 14}H${mid + 26}" stroke="#f3c15b" stroke-width="3" fill="none" stroke-linecap="round" />`,
+        `<rect x="${mid - 23}" y="${y - 7}" width="46" height="14" rx="7" fill="${DIAGRAM_SURFACE}" stroke="#f3c15b" stroke-width="2.2" />`,
+        `<circle cx="${mid - 13}" cy="${y}" r="3.4" fill="${DIAGRAM_SURFACE}" stroke="${INK}" stroke-width="1.2" />`,
+        `<circle cx="${mid + 13}" cy="${y}" r="3.4" fill="#f3c15b" stroke="${DIAGRAM_SURFACE}" stroke-width="1.2" />`);
       text(mid, y - 12, label, 'label', 'middle');
       text(mid, y + 24, it.num, 'num', 'middle');
       text(mid, y + 35, pipelineLineLabel(n), 'participant', 'middle');
     } else {
-      out.push(`<rect x="${mid - 17}" y="${y - 6.5}" width="34" height="13" rx="6.5" fill="${n.type === 'openspec' ? '#dceee9' : '#fff'}" stroke="${n.type === 'openspec' ? '#378b87' : INK}" stroke-width="2.2" />`);
+      out.push(`<rect x="${mid - 17}" y="${y - 6.5}" width="34" height="13" rx="6.5" fill="${DIAGRAM_SURFACE}" stroke="${n.type === 'openspec' ? '#75e5d5' : INK}" stroke-width="2.2" />`);
       text(mid, y - 12, label, 'label', 'middle');
       text(mid, y + 19, it.num, 'num', 'middle');
     }
@@ -1730,11 +1703,11 @@ function flowDiagram(p, execution = null) {
   const reworkHeight = reworkBranches.reduce((total, branch) => total + branch.seq.up + branch.seq.down + 52, 0);
   const y = Math.ceil(D.top + rejectionLaneHeight + reworkHeight + root.up);
 
-  out.push(`<path d="M${D.pad} ${y}H${x0}" stroke="${INK}" stroke-width="4" />`);
+  out.push(`<path d="M${D.pad} ${y}H${x0}" stroke="${TRACK_COLOURS[0]}" stroke-width="4" />`);
   out.push(`<path d="M${D.pad + 8} ${y + 14}h22m-6 -4l6 4l-6 4" stroke="${INK}" stroke-width="1.2" />`);
   draw(root, x0, y, 0);
   const xe = x0 + root.w;
-  out.push(`<path d="M${xe} ${y}H${xe + D.lead - 14}" stroke="${INK}" stroke-width="4" />`,
+  out.push(`<path d="M${xe} ${y}H${xe + D.lead - 14}" stroke="${TRACK_COLOURS[0]}" stroke-width="4" />`,
     `<path d="M${xe + D.lead - 14} ${y - 9}V${y + 9}M${xe + D.lead - 14} ${y - 9}h-6M${xe + D.lead - 14} ${y + 9}h-6" stroke="${INK}" stroke-width="2.4" />`);
 
   let contentBottom = y + root.down;
@@ -1801,7 +1774,7 @@ function flowDiagram(p, execution = null) {
   const tx = D.pad + Math.max(160, textWidth(p.name.toUpperCase(), `300 26px ${DIAGRAM_FONT}`) + 20) / 2;
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${esc(p.name)} pipeline diagram">
     <defs>
-      <marker id="${diagramID}-reject" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" style="fill:#c62828" /></marker>
+      <marker id="${diagramID}-reject" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" style="fill:#ff7774" /></marker>
       <marker id="${diagramID}-return" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L8 4L0 8Z" style="fill:${INK}" /></marker>
     </defs>
     <style>
@@ -1809,31 +1782,31 @@ function flowDiagram(p, execution = null) {
       text { font: 600 11px ${DIAGRAM_FONT}; fill: ${INK}; }
       .title { font-size: 26px; font-weight: 300; letter-spacing: 1px; }
       .code { font-size: 13px; font-weight: 400; }
-      .stage { font-size: 10.5px; letter-spacing: 1.2px; fill: #555; }
-      .platform-slab { fill: #b5703f; stroke: #6e3d1c; stroke-width: 1; }
-      .platform-edge { stroke: #f2c200; stroke-width: 2; }
-      .platform-number { fill: #1d3f7a; stroke: #6e3d1c; stroke-width: 1; }
-      .platform-num { font-size: 9px; fill: #fff; }
-      .platform-name { font-size: 8.5px; letter-spacing: 1px; fill: #fff; }
-      .num { font-size: 10px; font-weight: 400; fill: #444; }
-      .participant { font-size: 9px; font-weight: 400; fill: #2f6fd0; }
-      .block { fill: #fff; text-anchor: middle; }
-      .ref { fill: #666; }
+      .stage { font-size: 10.5px; letter-spacing: 1.2px; fill: #a0b3bd; }
+      .platform-slab { fill: #243945; stroke: #48606d; stroke-width: 1; }
+      .platform-edge { stroke: #75e5d5; stroke-width: 2; }
+      .platform-number { fill: #34565e; stroke: #48606d; stroke-width: 1; }
+      .platform-num { font-size: 9px; fill: #e7f0f3; }
+      .platform-name { font-size: 8.5px; letter-spacing: 1px; fill: #e7f0f3; }
+      .num { font-size: 10px; font-weight: 400; fill: #b1c6ce; }
+      .participant { font-size: 9px; font-weight: 400; fill: #b9c9ff; }
+      .block { fill: #e7f0f3; text-anchor: middle; }
+      .ref { fill: #b1c6ce; }
       .note { font-size: 8.5px; font-weight: 400; letter-spacing: .3px; }
       .joint { stroke: ${INK}; stroke-width: 1.4; }
-      .reject-route { stroke: #c62828; stroke-width: 2; stroke-dasharray: 6 4; stroke-linejoin: round; }
+      .reject-route { stroke: #ff7774; stroke-width: 2; stroke-dasharray: 6 4; stroke-linejoin: round; }
       .return-route { stroke: ${INK}; stroke-width: 2; stroke-linejoin: round; }
-      .rejection-note { font-size: 9px; fill: #c62828; }
-      .run-lamp { stroke: #151515; stroke-width: .8; }
-      .run-lamp.running { fill: #20c55a; stroke: #eaffee; filter: drop-shadow(0 0 3px #20c55a); }
-      .run-lamp.completed { fill: #339d52; }
-      .run-lamp.pending, .run-lamp.waiting_inputs, .run-lamp.waiting_approval, .run-lamp.waiting_manual_edit { fill: #efb52f; }
-      .run-lamp.failed, .run-lamp.waiting_retry, .run-lamp.rejected { fill: #e2463a; }
-      .run-lamp.canceled, .run-lamp.interrupted { fill: #747c75; }
-      .cell { fill: #fff; stroke: ${INK}; stroke-width: .8; }
+      .rejection-note { font-size: 9px; fill: #ff7774; }
+      .run-lamp { stroke: #0e1a24; stroke-width: .8; }
+      .run-lamp.running { fill: #67df9a; stroke: #eaffee; filter: drop-shadow(0 0 3px #67df9a); }
+      .run-lamp.completed { fill: #67df9a; }
+      .run-lamp.pending, .run-lamp.waiting_inputs, .run-lamp.waiting_approval, .run-lamp.waiting_manual_edit { fill: #f3c15b; }
+      .run-lamp.failed, .run-lamp.waiting_retry, .run-lamp.rejected { fill: #ff7774; }
+      .run-lamp.canceled, .run-lamp.interrupted { fill: #a0b3bd; }
+      .cell { fill: ${DIAGRAM_SURFACE}; stroke: ${INK}; stroke-width: .8; }
       .cell-rule { stroke: ${INK}; stroke-width: .6; }
       .cell-num, .cell-type { font: 400 9.5px Arial, sans-serif; }
-      .node:hover .label { fill: #2f6fd0; }
+      .node:hover .label { fill: #75e5d5; }
     </style>
     <text class="title" x="${tx}" y="42" text-anchor="middle">${esc(p.name.toUpperCase())}</text>
     <path d="M${tx - 80} 52H${tx + 80}" stroke="${INK}" stroke-width="1" />

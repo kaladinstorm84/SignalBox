@@ -4,6 +4,10 @@
 
 ## The web UI (`signalbox serve`)
 
+The interface uses a digital rail control-centre theme: track-inspired navigation,
+signal-coloured statuses, and pipeline diagrams. It adapts to smaller screens
+and respects the system's reduced-motion preference.
+
 - **Dashboard** — the default landing page. The in-progress pipeline list
   refreshes every two seconds while the live tab is open; other dashboard data
   refreshes every minute. Reporting filters refresh the report immediately.
@@ -66,8 +70,8 @@
 - **New run** — pick a pipeline, preview its agent flow, and send an input
   into it. Opening New run (or clicking it again) reloads pipeline YAML from
   disk, so added and edited pipelines are available without restarting the server.
-- **Pipelines** — a searchable board of station signs for the loaded definitions.
-  Choose a sign to see just that pipeline's agents, types, runtimes, handoffs,
+- **Pipelines** — a searchable board of pipeline tiles for the loaded definitions.
+  Choose a tile to see just that pipeline's agents, types, runtimes, handoffs,
   and stages. A searchable, scrollable submenu under **Pipelines** lets you
   switch between definitions; **All pipelines** returns to the board and schemas.
   Pipeline detail links can be bookmarked, and **Run** preselects that pipeline.
@@ -103,7 +107,8 @@
   Rejection-only branches sit above the main flow, with dashed red rejection
   arrows and return links to existing review nodes. Diagrams scroll within
   their containers on smaller screens; navigation stacks above the content
-  on mobile.
+  on mobile. Diagrams use a dark control-centre palette, with coloured tracks
+  and signal aspects for execution states.
 - Approval gates surface directly in the execution view with
   approve/reject buttons and an optional comment.
   Rejection follows `reject-to` if configured. Otherwise, it sends work back
