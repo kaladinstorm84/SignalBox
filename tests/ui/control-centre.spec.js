@@ -96,7 +96,28 @@ test('pipeline diagram and live approval use readable signal aspects', async ({ 
     const startLamp = executionDiagram.locator('[data-node-id="start"] .run-lamp');
     await expect(reviewLamp).toHaveClass(/waiting_approval/);
     await expect(page.locator('main > .topline .pill')).toHaveText('waiting approval');
-    await expect(page.locator('.runcard.waiting details[data-key$=":input"] pre')).toBeVisible();
+    const waitingRun = page.locator('.runcard.waiting');
+    await expect(waitingRun.locator('.run-summary .nodeid')).toHaveText('review');
+    await expect(waitingRun.locator('.run-summary .type')).toHaveText('approval');
+    await expect(waitingRun.locator('.run-summary .pill')).toHaveText('waiting approval');
+    await expect(waitingRun.locator('details[data-key$=":input"] pre')).toBeVisible();
+    let refreshCount = 0;
+    await page.route(`${signalbox}/api/executions/${executionId}`, async route => {
+      const response = await route.fetch();
+      const execution = await response.json();
+      execution.ui_test_refresh = ++refreshCount;
+      await route.fulfill({ response, json: execution });
+    });
+    const refreshedExecution = page.waitForResponse(response =>
+      response.url() === `${signalbox}/api/executions/${executionId}`);
+    await waitingRun.locator('.run-summary').click();
+    await expect(waitingRun).toHaveJSProperty('open', false);
+    await expect(waitingRun.locator('details[data-key$=":input"] pre')).toBeHidden();
+    await refreshedExecution;
+    await expect(waitingRun).toHaveJSProperty('open', false);
+    await expect(waitingRun.locator('.run-summary .pill')).toHaveText('waiting approval');
+    await waitingRun.locator('.run-summary').click();
+    await expect(waitingRun.locator('details[data-key$=":input"] pre')).toBeVisible();
     const detail = await request.get(`${signalbox}/api/executions/${executionId}`);
     expect((await detail.json()).status).toBe('waiting_approval');
     await expect(startLamp).toHaveClass(/completed/);

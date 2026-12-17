@@ -34,10 +34,10 @@ func TestKnowledgePublishInstallUpgradeAndIntegrity(t *testing.T) {
 		t.Fatalf("republish = %v", err)
 	}
 	consumer := project(t, "version: 1\nruntimes:\n  mock: {type: mock}\n", nil)
-	if _, err := r.Install(consumer, "handbook", InstallOptions{Digest: "sha256:wrong"}); err == nil {
+	if _, err := r.Install(consumer, KindKnowledge, "handbook", InstallOptions{Digest: "sha256:wrong"}); err == nil {
 		t.Fatal("accepted incorrect digest")
 	}
-	result, err := r.Install(consumer, "handbook", InstallOptions{Digest: m.Digest})
+	result, err := r.Install(consumer, KindKnowledge, "handbook", InstallOptions{Digest: m.Digest})
 	if err != nil || len(result.Written) != 2 {
 		t.Fatalf("install = %+v, %v", result, err)
 	}
@@ -46,7 +46,7 @@ func TestKnowledgePublishInstallUpgradeAndIntegrity(t *testing.T) {
 		t.Fatalf("installed context = %q, %v", text, err)
 	}
 	lock, err := ReadLock(consumer.Root)
-	if err != nil || lock.Packages["handbook"].Kind != KindKnowledge {
+	if err != nil || lock.Packages[LockKey(KindKnowledge, "handbook")].Kind != KindKnowledge {
 		t.Fatalf("lock = %+v, %v", lock, err)
 	}
 	writeFiles(t, pub.Root, map[string]string{"knowledge-bases/handbook/guide.md": "Updated guide"})
@@ -54,48 +54,62 @@ func TestKnowledgePublishInstallUpgradeAndIntegrity(t *testing.T) {
 	if err != nil || second.Version != "0.1.1" {
 		t.Fatalf("publish upgrade = %+v, %v", second, err)
 	}
-	result, err = r.Install(consumer, "handbook", InstallOptions{})
+	result, err = r.Install(consumer, KindKnowledge, "handbook", InstallOptions{})
 	if err != nil || len(result.Replaced) != 1 {
 		t.Fatalf("upgrade = %+v, %v", result, err)
 	}
 	writeFiles(t, consumer.Root, map[string]string{"knowledge-bases/handbook/guide.md": "Local edit"})
-	if _, err := r.Install(consumer, "handbook@0.1.0", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "--force") {
+	if _, err := r.Install(consumer, KindKnowledge, "handbook@0.1.0", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("local edit protection = %v", err)
 	}
-	if _, err := r.Install(consumer, "handbook@0.1.0", InstallOptions{Force: true}); err != nil {
+	if _, err := r.Install(consumer, KindKnowledge, "handbook@0.1.0", InstallOptions{Force: true}); err != nil {
 		t.Fatal(err)
 	}
-	writeFiles(t, r.Dir, map[string]string{"handbook/0.1.1/files/knowledge-bases/handbook/guide.md": "Tampered"})
-	if _, err := r.Install(consumer, "handbook", InstallOptions{Force: true}); err == nil || !strings.Contains(err.Error(), "sha256") {
+	writeFiles(t, r.Dir, map[string]string{"knowledge/handbook/0.1.1/files/knowledge-bases/handbook/guide.md": "Tampered"})
+	if _, err := r.Install(consumer, KindKnowledge, "handbook", InstallOptions{Force: true}); err == nil || !strings.Contains(err.Error(), "sha256") {
 		t.Fatalf("tamper detection = %v", err)
 	}
 }
 
-func TestKnowledgePackageValidationAndKindClashes(t *testing.T) {
+func TestKnowledgePackageValidationAndSharedNames(t *testing.T) {
 	r := newRegistry(t)
 	cfg := publisher(t)
 	writeFiles(t, cfg.Root, map[string]string{
 		"knowledge-bases/flow/guide.md": "Reference",
 		"knowledge-bases/docs/guide.md": "Reference",
 	})
-	if _, err := r.Publish(cfg, "flow", PublishOptions{}); err != nil {
+	if _, err := r.Publish(cfg, "flow", PublishOptions{Version: "2.0.0"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.PublishKnowledge(cfg, "flow", "", PublishOptions{}); err == nil || !strings.Contains(err.Error(), "pipeline") {
-		t.Fatalf("pipeline name clash = %v", err)
+	kb, err := r.PublishKnowledge(cfg, "flow", "Flow reference", PublishOptions{})
+	if err != nil || kb.Version != "0.1.0" {
+		t.Fatalf("knowledge base sharing a pipeline's name = %+v, %v", kb, err)
+	}
+	if results, err := r.Search("flow"); err != nil || len(results) != 2 || results[0].Kind != KindPipeline || results[1].Kind != KindKnowledge {
+		t.Fatalf("search = %+v, %v", results, err)
+	}
+	if _, err := r.KindOf("flow"); err == nil || !strings.Contains(err.Error(), "more than one type") {
+		t.Fatalf("ambiguous name = %v", err)
+	}
+	consumer := project(t, "version: 1\nruntimes:\n  mock: {type: mock}\n", nil)
+	if _, err := r.Install(consumer, KindPipeline, "flow", InstallOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.Install(consumer, KindKnowledge, "flow", InstallOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	lock, err := ReadLock(consumer.Root)
+	if err != nil || lock.Packages[LockKey(KindPipeline, "flow")].Version != "2.0.0" || lock.Packages[LockKey(KindKnowledge, "flow")].Version != "0.1.0" {
+		t.Fatalf("lock = %+v, %v", lock, err)
 	}
 	if _, err := r.PublishKnowledge(cfg, "docs", "", PublishOptions{}); err != nil {
 		t.Fatal(err)
-	}
-	writeFiles(t, cfg.Root, map[string]string{"pipelines/docs.yaml": "name: docs\nagents:\n  - id: a\n    runtime: mock\n"})
-	if _, err := r.Publish(cfg, "docs", PublishOptions{}); err == nil || !strings.Contains(err.Error(), "knowledge base") {
-		t.Fatalf("knowledge name clash = %v", err)
 	}
 	for _, rel := range []string{"pipelines/escape.yaml", "knowledge-bases/other/guide.md", "knowledge-bases/docs/image.png"} {
 		m := &Manifest{Kind: KindKnowledge, Name: "docs", Version: "1.0.0", Entry: rel,
 			Files: []File{{Path: rel, SHA256: hashBytes([]byte("text")), Size: 4}}}
 		m.Digest = Digest(m.Files)
-		writeFiles(t, r.Dir, map[string]string{"docs/1.0.0/files/" + rel: "text"})
+		writeFiles(t, r.Dir, map[string]string{"knowledge/docs/1.0.0/files/" + rel: "text"})
 		if _, err := r.Verify(m); err == nil {
 			t.Errorf("accepted invalid knowledge package file %q", rel)
 		}
@@ -119,7 +133,7 @@ func TestPipelinePublicationBundlesKnowledge(t *testing.T) {
 		t.Fatalf("publish = %+v, %v", m, err)
 	}
 	consumer := project(t, "pipelines_dir: flows\nruntimes:\n  mock: {type: mock}\n", nil)
-	if _, err := r.Install(consumer, "answer", InstallOptions{}); err != nil {
+	if _, err := r.Install(consumer, KindPipeline, "answer", InstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if data, err := os.ReadFile(filepath.Join(consumer.Root, "knowledge-bases", "handbook", "guide.md")); err != nil || string(data) != "Shared reference" {

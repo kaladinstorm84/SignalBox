@@ -26,17 +26,14 @@ func (s *Server) registrySources() (map[string][]registrySource, map[string][]re
 	if err != nil {
 		return nil, nil, fmt.Errorf("loading registry provenance: %w", err)
 	}
-	names := make([]string, 0, len(lock.Packages))
-	for name := range lock.Packages {
-		names = append(names, name)
+	keys := make([]string, 0, len(lock.Packages))
+	for key := range lock.Packages {
+		keys = append(keys, key)
 	}
-	sort.Strings(names)
-	for _, name := range names {
-		entry := lock.Packages[name]
-		kind := entry.Kind
-		if kind == "" {
-			kind = registry.KindPipeline
-		}
+	sort.Strings(keys)
+	for _, key := range keys {
+		entry := lock.Packages[key]
+		kind, name := registry.SplitLockKey(key)
 		source := registrySource{Package: name, Kind: kind, Version: entry.Version}
 		if kind == registry.KindPipeline {
 			pipelines[name] = append(pipelines[name], source)

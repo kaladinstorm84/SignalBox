@@ -194,6 +194,11 @@
   .runcard.st-waiting_inputs { border-left-color: var(--purple); }
   .runcard.waiting { border-color: var(--warn); border-left-color: var(--err); box-shadow: 0 0 0 1px rgba(240,180,50,.3); }
   .runcard.retry { border-color: var(--err); border-left-color: var(--err); box-shadow: 0 0 0 1px rgba(226,70,58,.3); }
+  .runcard > .run-summary { display: flex; align-items: center; gap: 10px; list-style: none; margin: 0; cursor: pointer; color: inherit; font-size: inherit; }
+  .runcard > .run-summary::-webkit-details-marker { display: none; }
+  .run-summary::before { content: ''; width: 0; height: 0; flex: 0 0 auto; border-top: 4px solid transparent; border-bottom: 4px solid transparent; border-left: 5px solid var(--muted); transition: transform .15s; }
+  .runcard[open] > .run-summary::before { transform: rotate(90deg); }
+  .run-content { padding-top: 10px; }
   .runhead { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
   .runhead .nodeid { font-weight: 700; }
   /* Type badges look like enamel lever plates, banded by lever colour. */
@@ -1018,11 +1023,14 @@ function renderRun(x, r) {
     : `<pre class="out">${esc(r.output)}</pre>${r.type !== 'llm_gate' ? rawAnswer(r) : ''}`;
 
   return `
-  <div class="runcard ${waiting || manualEdit ? 'waiting' : ''} ${retryable ? 'retry' : ''} st-${esc(r.status)}">
-    <div class="runhead">
+  <details class="runcard ${waiting || manualEdit ? 'waiting' : ''} ${retryable ? 'retry' : ''} st-${esc(r.status)}" data-key="run:${esc(r.id)}" open>
+    <summary class="run-summary">
       <span class="nodeid">${esc(r.node_id)}</span>
       <span class="type ${r.type.startsWith('plugin:') ? 'plugin' : esc(r.type)}">${esc(r.type)}</span>
       ${pill(r.status)}
+    </summary>
+    <div class="run-content">
+    <div class="runhead">
       ${r.from_node_id ? `<span class="muted">← ${esc(r.from_node_id)}</span>` : '<span class="muted">entry</span>'}
       ${r.stage_id ? `<span class="muted">in stage ${esc(r.stage_id)}</span>` : ''}
       ${r.retries ? `<span class="muted">${r.retries} ${r.retries === 1 ? 'retry' : 'retries'}</span>` : ''}
@@ -1076,7 +1084,8 @@ function renderRun(x, r) {
           <button class="approve" onclick="submitManualEdit('${esc(x.id)}','${esc(r.id)}', this)">Save and continue</button>
         </div>
       </div>` : ''}
-  </div>`;
+    </div>
+  </details>`;
 }
 
 // applyParams shows a pipeline's descriptions with an execution's values.
@@ -2785,11 +2794,14 @@ async function showRegistry(selected, kind = 'pipeline') {
       <p class="muted">The command line can also use <span class="mono">signalbox registry ... --registry PATH</span>.</p></div>`;
     return;
   }
-  const rows = (data.packages || []).filter(p => (p.kind || 'pipeline') === kind).map(p => `
+  const rows = (data.packages || []).filter(p => (p.kind || 'pipeline') === kind).map(p => {
+    const current = installed[kind + '/' + p.name];
+    return `
     <tr class="row pkg-row ${p.name === selected.split('@')[0] ? 'selected' : ''}" onclick="location.hash='${registryLink(kind, p.name)}'">
-      <td><b>${esc(p.name)}</b>${installed[p.name] ? `<span class="badge-installed">installed ${esc(installed[p.name].version)}</span>` : ''}
+      <td><b>${esc(p.name)}</b>${current ? `<span class="badge-installed">installed ${esc(current.version)}</span>` : ''}
         ${p.description ? `<div class="muted">${esc(p.description)}</div>` : ''}</td>
-      <td class="mono">${esc(p.latest)}</td><td class="muted">${p.versions.length}</td></tr>`).join('');
+      <td class="mono">${esc(p.latest)}</td><td class="muted">${p.versions.length}</td></tr>`;
+  }).join('');
   const publishable = (isPlugin ? data.publishable_plugins : isKnowledge ? data.publishable_knowledge : data.publishable) || [];
   $main.innerHTML = header + `
     ${data.error ? `<div class="err-banner">${esc(data.error)}</div>` : ''}
@@ -2842,17 +2854,13 @@ async function renderRegistryPackage(ref, installed, kind) {
   const [name, version] = ref.split('@');
   const panel = document.getElementById('registry-detail');
   let d;
-  try { d = await api(`/registry/${encodeURIComponent(name)}/${encodeURIComponent(version || 'latest')}`, {cache: 'no-store'}); }
+  try { d = await api(`/registry/${kind}/${encodeURIComponent(name)}/${encodeURIComponent(version || 'latest')}`, {cache: 'no-store'}); }
   catch (e) { panel.innerHTML = `<div class="err-banner">${esc(e.message)}</div>`; return; }
   if (document.getElementById('registry-detail') !== panel) return;
   const m = d.manifest;
-  if ((m.kind || 'pipeline') !== kind) {
-    panel.innerHTML = `<div class="err-banner" role="alert">This package belongs in the other registry tab.</div>`;
-    return;
-  }
   const isKnowledge = kind === 'knowledge';
   const isPlugin = kind === 'plugin';
-  const current = installed[m.name];
+  const current = installed[kind + '/' + m.name];
   const files = m.files.map(f => `<details data-key="pkg:${esc(f.path)}" ${f.path === m.entry ? 'open' : ''}>
       <summary><span class="mono">${esc(f.path)}</span> <span class="muted">${f.size} bytes · sha256 ${esc(f.sha256.slice(0, 12))}…</span></summary>
       <pre class="out">${esc(d.files[f.path] ?? '(unavailable)')}</pre></details>`).join('');
@@ -2883,7 +2891,7 @@ async function renderRegistryPackage(ref, installed, kind) {
     button.disabled = true;
     try {
       const res = await api('/registry/install', {method: 'POST', headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({ref: m.name + '@' + m.version, digest: m.digest, force: panel.querySelector('#install-force').checked})});
+        body: JSON.stringify({kind, ref: m.name + '@' + m.version, digest: m.digest, force: panel.querySelector('#install-force').checked})});
       const changed = (res.written || []).length + (res.replaced || []).length;
       toast(`Installed ${m.name}@${m.version} · ${changed} file${changed === 1 ? '' : 's'} written${(res.removed || []).length ? ` · ${res.removed.length} obsolete plugin files removed` : ''}`);
       route();

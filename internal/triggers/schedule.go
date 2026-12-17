@@ -3,8 +3,11 @@ package triggers
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
+	// Embed the IANA timezone database; Windows has no system copy for LoadLocation.
+	_ "time/tzdata"
 
 	"github.com/robfig/cron/v3"
 )
@@ -57,21 +60,13 @@ func (sr *ScheduleRunner) Start() error {
 			continue
 		}
 
-		// Set timezone for this specific trigger
-		if config.Timezone != "" {
-			loc, err := time.LoadLocation(config.Timezone)
-			if err != nil {
-				return fmt.Errorf("invalid timezone for trigger %s: %w", triggerID, err)
-			}
-			// Update cron location if different
-			if loc != sr.timezone {
-				sr.cron = cron.New(cron.WithLocation(loc))
-				sr.timezone = loc
-			}
+		spec, err := scheduleSpec(config)
+		if err != nil {
+			return fmt.Errorf("invalid timezone for trigger %s: %w", triggerID, err)
 		}
 
 		// Add cron entry for this trigger
-		entryID, err := sr.cron.AddFunc(config.Cron, func(id string) func() {
+		entryID, err := sr.cron.AddFunc(spec, func(id string) func() {
 			return func() {
 				sr.fireTrigger(id)
 			}
@@ -94,6 +89,20 @@ func (sr *ScheduleRunner) Start() error {
 	}
 
 	return nil
+}
+
+// scheduleSpec returns the cron expression with the trigger's timezone applied.
+// A CRON_TZ=/TZ= prefix written in the cron field itself takes precedence.
+func scheduleSpec(config *ScheduleConfig) (string, error) {
+	tz := strings.TrimSpace(config.Timezone)
+	expr := strings.TrimSpace(config.Cron)
+	if tz == "" || strings.HasPrefix(expr, "CRON_TZ=") || strings.HasPrefix(expr, "TZ=") {
+		return expr, nil
+	}
+	if _, err := time.LoadLocation(tz); err != nil {
+		return "", err
+	}
+	return "CRON_TZ=" + tz + " " + expr, nil
 }
 
 // Stop stops the schedule runner.
@@ -174,8 +183,13 @@ func (sr *ScheduleRunner) UpdateTrigger(triggerID string, config *ScheduleConfig
 		delete(sr.entries, triggerID)
 	}
 
+	spec, err := scheduleSpec(config)
+	if err != nil {
+		return fmt.Errorf("invalid timezone for trigger %s: %w", triggerID, err)
+	}
+
 	// Add new entry
-	entryID, err := sr.cron.AddFunc(config.Cron, func(id string) func() {
+	entryID, err := sr.cron.AddFunc(spec, func(id string) func() {
 		return func() {
 			sr.fireTrigger(id)
 		}
@@ -222,7 +236,12 @@ func (sr *ScheduleRunner) EnableTrigger(triggerID string) error {
 		return fmt.Errorf("trigger is not a schedule trigger: %s", triggerID)
 	}
 
-	entryID, err := sr.cron.AddFunc(config.Cron, func(id string) func() {
+	spec, err := scheduleSpec(config)
+	if err != nil {
+		return fmt.Errorf("invalid timezone for trigger %s: %w", triggerID, err)
+	}
+
+	entryID, err := sr.cron.AddFunc(spec, func(id string) func() {
 		return func() {
 			sr.fireTrigger(id)
 		}

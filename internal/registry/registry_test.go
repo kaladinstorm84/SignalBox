@@ -89,11 +89,11 @@ agents:
 		t.Fatalf("runtime dependencies = %v", m.Runtimes)
 	}
 	missing := project(t, "version: 1\nruntimes:\n  first: {type: mock}\n", nil)
-	if _, err := r.Install(missing, "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "backup") {
+	if _, err := r.Install(missing, KindPipeline, "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "backup") {
 		t.Fatalf("missing fallback runtime was accepted: %v", err)
 	}
 	consumer := project(t, "version: 1\nruntimes:\n  first: {type: mock}\n  backup: {type: mock}\n", nil)
-	if _, err := r.Install(consumer, "flow", InstallOptions{}); err != nil {
+	if _, err := r.Install(consumer, KindPipeline, "flow", InstallOptions{}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -125,14 +125,14 @@ func TestPublishPackagesImportsAndCodeAndVersions(t *testing.T) {
 	if _, err := r.Publish(cfg, "flow", PublishOptions{Version: "1.0.0-rc.1"}); err != nil {
 		t.Fatal(err)
 	}
-	versions, err := r.Versions("flow")
+	versions, err := r.Versions(KindPipeline, "flow")
 	if err != nil || strings.Join(versions, ",") != "1.0.0-rc.1,0.10.0,0.1.1,0.1.0" {
 		t.Fatalf("versions = %v %v", versions, err)
 	}
-	if _, v, err := r.Resolve("flow"); err != nil || v != "1.0.0-rc.1" {
+	if _, v, err := r.Resolve(KindPipeline, "flow"); err != nil || v != "1.0.0-rc.1" {
 		t.Fatalf("latest = %s %v", v, err)
 	}
-	if _, _, err := r.Resolve("flow@9.9.9"); err == nil || !strings.Contains(err.Error(), "available") {
+	if _, _, err := r.Resolve(KindPipeline, "flow@9.9.9"); err == nil || !strings.Contains(err.Error(), "available") {
 		t.Fatalf("missing version: %v", err)
 	}
 	results, err := r.Search("release NOTE")
@@ -145,7 +145,7 @@ func TestPublishPackagesImportsAndCodeAndVersions(t *testing.T) {
 	if _, err := r.Publish(cfg, "Bad Name", PublishOptions{}); err == nil || !strings.Contains(err.Error(), "lowercase") {
 		t.Fatalf("bad name: %v", err)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(r.Dir, "flow")); len(entries) != 4 {
+	if entries, _ := os.ReadDir(filepath.Join(r.Dir, "pipelines", "flow")); len(entries) != 4 {
 		t.Fatalf("temporary publish directories left behind: %v", entries)
 	}
 }
@@ -157,7 +157,7 @@ func TestPackageNamesArePortableDirectoryNames(t *testing.T) {
 		}
 	}
 	r := newRegistry(t)
-	if err := os.MkdirAll(filepath.Join(r.Dir, "FLOW"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(r.Dir, "pipelines", "FLOW"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := r.Publish(publisher(t), "flow", PublishOptions{}); err == nil {
@@ -175,10 +175,10 @@ func TestInstallVerifiesMapsDirectoriesAndLocks(t *testing.T) {
 	consumer := project(t, "version: 1\npipelines_dir: flows\nruntimes:\n  mock: {type: mock}\n", map[string]string{
 		"flows/other.yaml": "name: other\nentry: a\nagents:\n  - id: a\n    runtime: mock\n",
 	})
-	if _, err := r.Install(consumer, "flow", InstallOptions{Digest: "sha256:nope"}); err == nil || !strings.Contains(err.Error(), "pinned") {
+	if _, err := r.Install(consumer, KindPipeline, "flow", InstallOptions{Digest: "sha256:nope"}); err == nil || !strings.Contains(err.Error(), "pinned") {
 		t.Fatalf("digest pin: %v", err)
 	}
-	result, err := r.Install(consumer, "flow@0.1.0", InstallOptions{Digest: first.Digest})
+	result, err := r.Install(consumer, KindPipeline, "flow@0.1.0", InstallOptions{Digest: first.Digest})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,10 +186,11 @@ func TestInstallVerifiesMapsDirectoriesAndLocks(t *testing.T) {
 		t.Fatalf("written = %v", result.Written)
 	}
 	lock, err := ReadLock(consumer.Root)
-	if err != nil || lock.Packages["flow"].Version != "0.1.0" || lock.Packages["flow"].Digest != first.Digest {
+	key := LockKey(KindPipeline, "flow")
+	if err != nil || lock.Packages[key].Version != "0.1.0" || lock.Packages[key].Digest != first.Digest {
 		t.Fatalf("lock = %+v %v", lock, err)
 	}
-	if again, err := r.Install(consumer, "flow", InstallOptions{}); err != nil || len(again.Skipped) != 3 {
+	if again, err := r.Install(consumer, KindPipeline, "flow", InstallOptions{}); err != nil || len(again.Skipped) != 3 {
 		t.Fatalf("reinstall = %+v %v", again, err)
 	}
 
@@ -198,17 +199,17 @@ func TestInstallVerifiesMapsDirectoriesAndLocks(t *testing.T) {
 	if _, err := r.Publish(pub, "flow", PublishOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	upgrade, err := r.Install(consumer, "flow", InstallOptions{})
+	upgrade, err := r.Install(consumer, KindPipeline, "flow", InstallOptions{})
 	if err != nil || strings.Join(upgrade.Replaced, ",") != "shared/lib.yaml" {
 		t.Fatalf("upgrade = %+v %v", upgrade, err)
 	}
 
 	// A locally modified file blocks the install unless forced.
 	writeFiles(t, consumer.Root, map[string]string{"shared/lib.yaml": "agents:\n  - id: helper\n    runtime: mock\n    prompt: mine\n"})
-	if _, err := r.Install(consumer, "flow@0.1.0", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "--force") {
+	if _, err := r.Install(consumer, KindPipeline, "flow@0.1.0", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("modified file: %v", err)
 	}
-	if _, err := r.Install(consumer, "flow@0.1.0", InstallOptions{Force: true}); err != nil {
+	if _, err := r.Install(consumer, KindPipeline, "flow@0.1.0", InstallOptions{Force: true}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -223,7 +224,7 @@ func TestInstallRejectsTamperingInvalidPackagesAndClashes(t *testing.T) {
 		return project(t, signalbox, files)
 	}
 	mockOnly := "version: 1\nruntimes:\n  mock: {type: mock}\n"
-	pkg := filepath.Join(r.Dir, "flow", m.Version)
+	pkg := filepath.Join(r.Dir, "pipelines", "flow", m.Version)
 	rewriteManifest := func(edit func(*Manifest)) {
 		t.Helper()
 		data, _ := json.Marshal(m)
@@ -236,11 +237,11 @@ func TestInstallRejectsTamperingInvalidPackagesAndClashes(t *testing.T) {
 		}
 	}
 
-	if _, err := r.Install(consumer("version: 1\nruntimes:\n  other: {type: mock}\n", nil), "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), `runtime "mock"`) {
+	if _, err := r.Install(consumer("version: 1\nruntimes:\n  other: {type: mock}\n", nil), KindPipeline, "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), `runtime "mock"`) {
 		t.Fatalf("missing runtime: %v", err)
 	}
 	clash := consumer(mockOnly, map[string]string{"pipelines/mine.yaml": "name: flow\nentry: a\nagents:\n  - id: a\n    runtime: mock\n"})
-	if _, err := r.Install(clash, "flow", InstallOptions{Force: true}); err == nil || !strings.Contains(err.Error(), "already exists") {
+	if _, err := r.Install(clash, KindPipeline, "flow", InstallOptions{Force: true}); err == nil || !strings.Contains(err.Error(), "already exists") {
 		t.Fatalf("name clash: %v", err)
 	}
 
@@ -248,7 +249,7 @@ func TestInstallRejectsTamperingInvalidPackagesAndClashes(t *testing.T) {
 	if err := os.WriteFile(script, []byte("print('evil')\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.Install(consumer(mockOnly, nil), "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "sha256") {
+	if _, err := r.Install(consumer(mockOnly, nil), KindPipeline, "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "sha256") {
 		t.Fatalf("tampered file: %v", err)
 	}
 	if err := os.WriteFile(script, []byte("print('ok')\n"), 0o644); err != nil {
@@ -256,18 +257,18 @@ func TestInstallRejectsTamperingInvalidPackagesAndClashes(t *testing.T) {
 	}
 
 	rewriteManifest(func(c *Manifest) { c.Files[1].SHA256 = strings.Repeat("0", 64) })
-	if _, err := r.Install(consumer(mockOnly, nil), "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "digest") {
+	if _, err := r.Install(consumer(mockOnly, nil), KindPipeline, "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "digest") {
 		t.Fatalf("tampered manifest: %v", err)
 	}
 	rewriteManifest(func(c *Manifest) { c.SchemaVersion = 99 })
-	if _, err := r.Install(consumer(mockOnly, nil), "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "upgrade SignalBox") {
+	if _, err := r.Install(consumer(mockOnly, nil), KindPipeline, "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "upgrade SignalBox") {
 		t.Fatalf("future schema: %v", err)
 	}
 	rewriteManifest(func(c *Manifest) {
 		c.Files[0].Path = "../escape.yaml"
 		c.Digest = Digest(c.Files)
 	})
-	if _, err := r.Install(consumer(mockOnly, nil), "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "unsafe") {
+	if _, err := r.Install(consumer(mockOnly, nil), KindPipeline, "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "unsafe") {
 		t.Fatalf("path escape: %v", err)
 	}
 
@@ -281,7 +282,7 @@ func TestInstallRejectsTamperingInvalidPackagesAndClashes(t *testing.T) {
 		c.Digest = Digest(c.Files)
 	})
 	target := consumer(mockOnly, nil)
-	if _, err := r.Install(target, "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "not a valid pipeline") {
+	if _, err := r.Install(target, KindPipeline, "flow", InstallOptions{}); err == nil || !strings.Contains(err.Error(), "not a valid pipeline") {
 		t.Fatalf("invalid definition: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(target.Root, "pipelines", "flow.yaml")); !os.IsNotExist(err) {
@@ -309,7 +310,7 @@ func TestPublishBundlesSchemasAndInstallMapsSchemasDir(t *testing.T) {
 		t.Fatalf("manifest = %+v", m)
 	}
 	consumer := project(t, "version: 1\nruntimes:\n  mock: {type: mock}\n", nil)
-	result, err := r.Install(consumer, "typed", InstallOptions{})
+	result, err := r.Install(consumer, KindPipeline, "typed", InstallOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}

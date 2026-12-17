@@ -134,6 +134,66 @@ func TestScheduleRunner(t *testing.T) {
 	}
 }
 
+func TestScheduleRunnerAppliesTimezonePerTrigger(t *testing.T) {
+	tmpDir := t.TempDir()
+	const triggersYAML = `triggers:
+  - {id: utc, type: schedule, pipeline: p, cron: "0 9 * * *"}
+  - {id: new-york, type: schedule, pipeline: p, cron: "0 9 * * *", timezone: America/New_York}
+  - {id: tokyo, type: schedule, pipeline: p, cron: "0 9 * * *", timezone: Asia/Tokyo}
+`
+	if err := os.WriteFile(filepath.Join(tmpDir, "triggers.yaml"), []byte(triggersYAML), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(tmpDir, "triggers.yaml")
+	if err := manager.Load(); err != nil {
+		t.Fatal(err)
+	}
+	sr, err := NewScheduleRunner(manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sr.Start(); err != nil {
+		t.Fatalf("start with IANA timezones: %v", err)
+	}
+	defer sr.Stop()
+
+	for id, zone := range map[string]string{"utc": "UTC", "new-york": "America/New_York", "tokyo": "Asia/Tokyo"} {
+		loc, err := time.LoadLocation(zone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		trigger := manager.GetTrigger(id)
+		if trigger == nil || trigger.NextExecution == nil {
+			t.Fatalf("%s trigger has no next execution", id)
+		}
+		if next := trigger.NextExecution.In(loc); next.Hour() != 9 || next.Minute() != 0 {
+			t.Errorf("%s next execution = %v, want 09:00 in %s", id, next, zone)
+		}
+	}
+}
+
+func TestScheduleRunnerRejectsUnknownTimezone(t *testing.T) {
+	tmpDir := t.TempDir()
+	const triggersYAML = `triggers:
+  - {id: bad, type: schedule, pipeline: p, cron: "0 * * * *", timezone: Mars/Olympus}
+`
+	if err := os.WriteFile(filepath.Join(tmpDir, "triggers.yaml"), []byte(triggersYAML), 0600); err != nil {
+		t.Fatal(err)
+	}
+	manager := NewManager(tmpDir, "triggers.yaml")
+	if err := manager.Load(); err != nil {
+		t.Fatal(err)
+	}
+	sr, err := NewScheduleRunner(manager)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sr.Stop()
+	if err := sr.Start(); err == nil || !strings.Contains(err.Error(), "invalid timezone for trigger bad") {
+		t.Fatalf("Start error = %v, want invalid timezone error", err)
+	}
+}
+
 func TestFileWatcherRunner(t *testing.T) {
 	tmpDir := t.TempDir()
 	watchDir := t.TempDir()

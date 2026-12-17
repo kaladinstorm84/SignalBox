@@ -69,7 +69,7 @@ runtimes:
 # file (signalbox.lock.json) track it. Paths may be relative, absolute, or
 # file:// (e.g. file:///S:/team/signalbox-registry).
 registry:
-  path: ./registry
+  path: //czprgaillmq01.fleetcor.com/shared
 
 # ReportPortal: the token is deliberately not in this file. Set
 # REPORTPORTAL_API_TOKEN in the environment of the process running

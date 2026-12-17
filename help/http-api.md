@@ -47,10 +47,10 @@ can continue while a decision is pending.
 | `POST /api/executions/{id}/chunks` | Add a chunk: `{"title": "...", "by": "..."}`; returns the chunk (409 once the execution has finished) |
 | `POST /api/executions/{id}/chunks/{chunk}/done` | Mark a chunk done: optional `{"by": "..."}` |
 | `DELETE /api/executions/{id}/chunks/{chunk}` | Remove a chunk (its ID is not reused) |
-| `GET /api/registry?q=...` | Registry status: `configured`, `path`, matching `packages` (with `kind`), `installed` (lock entries), `publishable` pipeline names, `publishable_plugins` folder names, and `publishable_knowledge` base names |
-| `GET /api/registry/{name}` | Latest version of a package: `manifest`, `versions`, file contents, and `verify_error` if integrity fails |
-| `GET /api/registry/{name}/{version}` | A specific version (`latest` allowed) |
-| `POST /api/registry/install` | Install: `{"ref": "name@1.2.0", "digest": "sha256:...", "force": false}` (409 on conflicts or validation errors) |
+| `GET /api/registry?q=...` | Registry status: `configured`, `path`, matching `packages` (with `kind`), `installed` (lock entries keyed `kind/name`, e.g. `pipeline/release-notes`), `publishable` pipeline names, `publishable_plugins` folder names, and `publishable_knowledge` base names |
+| `GET /api/registry/{kind}/{name}` | Latest version of a package (`kind` is `pipeline`, `knowledge` or `plugin`): `manifest`, `versions`, file contents, and `verify_error` if integrity fails |
+| `GET /api/registry/{kind}/{name}/{version}` | A specific version (`latest` allowed) |
+| `POST /api/registry/install` | Install: `{"kind": "pipeline", "ref": "name@1.2.0", "digest": "sha256:...", "force": false}`; `kind` may be omitted when only one package type uses the name (409 on conflicts, ambiguous names or validation errors) |
 | `POST /api/registry/publish` | Publish: `{"pipeline": "name", "version": "", "by": "..."}`, `{"plugin": "name", "version": "", "by": "..."}` or `{"knowledge_base": "name", "description": "...", "version": "", "by": "..."}` (exactly one type); returns 201 with the manifest |
 
 Plugin nodes retain their `type: plugin:<name>` in definitions and execution

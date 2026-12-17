@@ -69,7 +69,8 @@ reduced-motion preference.
   diagram, centred status lights, and automatic diagram scrolling to active
   work. Running nodes are green, failures/retry waits/rejections are red,
   waiting nodes are amber, completed nodes are green, and canceled/interrupted
-  nodes are gray.
+  nodes are gray. Agent run cards can be collapsed to show only the node title,
+  type, and status; their expanded state is preserved during live updates.
 
   ![Execution waiting for human approval](../image/workflow.png)
 - **New run** — pick a pipeline, preview its agent flow, and send an input

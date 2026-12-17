@@ -25,7 +25,7 @@ triggers:
         sync_id: '{{ uuid }}'
         timestamp: '{{ now }}'
       pipeline: example-pipeline
-      timezone: America/New_York
+      timezone: UTC
       type: schedule
     - database: ./data/app.db
       id: order-processor

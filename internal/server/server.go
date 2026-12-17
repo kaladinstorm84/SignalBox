@@ -124,8 +124,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/executions/{id}/chunks/{chunk}/done", s.handleCompleteChunk)
 	mux.HandleFunc("DELETE /api/executions/{id}/chunks/{chunk}", s.handleRemoveChunk)
 	mux.HandleFunc("GET /api/registry", s.handleRegistry)
-	mux.HandleFunc("GET /api/registry/{name}", s.handleRegistryPackage)
-	mux.HandleFunc("GET /api/registry/{name}/{version}", s.handleRegistryPackage)
+	mux.HandleFunc("GET /api/registry/{kind}/{name}", s.handleRegistryPackage)
+	mux.HandleFunc("GET /api/registry/{kind}/{name}/{version}", s.handleRegistryPackage)
 	mux.HandleFunc("POST /api/registry/install", s.handleRegistryInstall)
 	mux.HandleFunc("POST /api/registry/publish", s.handleRegistryPublish)
 

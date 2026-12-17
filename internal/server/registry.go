@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/kaladinstorm84/SignalBox/internal/config"
@@ -84,21 +85,26 @@ func (s *Server) handleRegistryPackage(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
+	kind, ok := registry.ParseKind(r.PathValue("kind"))
+	if !ok {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("unknown package type %q (use pipeline, knowledge or plugin)", r.PathValue("kind")))
+		return
+	}
 	ref := r.PathValue("name")
 	if v := r.PathValue("version"); v != "" && v != "latest" {
 		ref += "@" + v
 	}
-	name, version, err := reg.Resolve(ref)
+	name, version, err := reg.Resolve(kind, ref)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	m, err := reg.Manifest(name, version)
+	m, err := reg.Manifest(kind, name, version)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err)
 		return
 	}
-	versions, _ := reg.Versions(name)
+	versions, _ := reg.Versions(kind, name)
 	files := map[string]string{}
 	verifyErr := ""
 	for _, f := range m.Files {
@@ -134,6 +140,7 @@ func (s *Server) handleRegistryInstall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
+		Kind   string `json:"kind"`
 		Ref    string `json:"ref"`
 		Digest string `json:"digest"`
 		Force  bool   `json:"force"`
@@ -142,6 +149,14 @@ func (s *Server) handleRegistryInstall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, fmt.Errorf("ref (name or name@version) is required"))
 		return
 	}
+	kind := ""
+	if req.Kind != "" {
+		var ok bool
+		if kind, ok = registry.ParseKind(req.Kind); !ok {
+			writeErr(w, http.StatusBadRequest, fmt.Errorf("unknown package type %q (use pipeline, knowledge or plugin)", req.Kind))
+			return
+		}
+	}
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	cfg, reg, err := s.openRegistry()
@@ -149,18 +164,25 @@ func (s *Server) handleRegistryInstall(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
-	result, err := reg.Install(cfg, req.Ref, registry.InstallOptions{Digest: req.Digest, Force: req.Force})
+	if kind == "" {
+		name, _, _ := strings.Cut(req.Ref, "@")
+		if kind, err = reg.KindOf(name); err != nil {
+			writeErr(w, http.StatusConflict, err)
+			return
+		}
+	}
+	result, err := reg.Install(cfg, kind, req.Ref, registry.InstallOptions{Digest: req.Digest, Force: req.Force})
 	if err != nil {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	if result.Manifest.PackageKind() == registry.KindPipeline || result.Manifest.PackageKind() == registry.KindPlugin {
+	if kind == registry.KindPipeline || kind == registry.KindPlugin {
 		if err := s.refreshPipelines(); err != nil {
 			writeErr(w, http.StatusInternalServerError, fmt.Errorf("installed, but reloading pipelines failed: %w", err))
 			return
 		}
 	}
-	log.Printf("installed %s@%s from registry", result.Manifest.Name, result.Manifest.Version)
+	log.Printf("installed %s %s@%s from registry", kind, result.Manifest.Name, result.Manifest.Version)
 	writeJSON(w, http.StatusOK, result)
 }
 
@@ -212,6 +234,6 @@ func (s *Server) handleRegistryPublish(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusConflict, err)
 		return
 	}
-	log.Printf("published %s@%s to registry", m.Name, m.Version)
+	log.Printf("published %s %s@%s to registry", m.PackageKind(), m.Name, m.Version)
 	writeJSON(w, http.StatusCreated, m)
 }

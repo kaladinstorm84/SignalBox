@@ -19,19 +19,10 @@ func (r *Registry) PublishKnowledge(cfg *config.Config, name, description string
 	if !ValidName(name) {
 		return nil, fmt.Errorf("knowledge base name %q cannot be published: use 1-64 lowercase letters, digits, '_' or '-', excluding device names", name)
 	}
-	if err := r.checkNameClash(name); err != nil {
+	if err := r.checkNameClash(KindKnowledge, name); err != nil {
 		return nil, err
 	}
-	existing, _ := r.Versions(name)
-	if len(existing) > 0 {
-		previous, err := r.Manifest(name, existing[0])
-		if err != nil {
-			return nil, err
-		}
-		if previous.PackageKind() != KindKnowledge {
-			return nil, fmt.Errorf("package %q is already used by a %s; choose a different name", name, kindLabel(previous.PackageKind()))
-		}
-	}
+	existing := r.publishedVersions(KindKnowledge, name)
 	version := opts.Version
 	if version == "" {
 		version = "0.1.0"

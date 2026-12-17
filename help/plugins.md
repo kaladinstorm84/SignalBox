@@ -85,8 +85,8 @@ Configure a directory registry as described in the [registry guide](registry.md)
 
 ```powershell
 signalbox registry publish-plugin invoice-check --version 1.0.0
-signalbox registry show invoice-check@1.0.0
-signalbox registry install invoice-check@1.0.0
+signalbox registry show plugin invoice-check@1.0.0
+signalbox registry install plugin invoice-check@1.0.0
 ```
 
 Without `--version`, publishing starts at `0.1.0` and increments the latest
@@ -94,8 +94,8 @@ patch version. Versions are immutable. The web UI provides the same actions
 under **Registry > Plugins**, including descriptor/script previews. Binary
 and large resources are listed but not displayed as text.
 
-The registry stores a `kind: plugin` package and installs it into
-`plugins/<name>/`. All regular files, including helper scripts, dotfiles and
+The registry stores a `kind: plugin` package under `plugins/<name>/` in the
+registry and installs it into `plugins/<name>/` in the project. All regular files, including helper scripts, dotfiles and
 binary resources, are included: **do not put credentials, caches, virtual
 environments or private files in a plugin folder**. Empty directories are
 not packaged. Limits per plugin are 1,000 files, 10 MiB per file and 20 MiB
@@ -104,8 +104,8 @@ case-insensitive path collisions are refused.
 
 Publishing a pipeline includes the full folders of every referenced plugin,
 including plugins used by imported agents. A separate plugin install is not
-required for that pipeline. Pipeline, knowledge and plugin packages share
-one registry name namespace.
+required for that pipeline. Plugin packages have their own registry
+namespace, so a plugin may share its name with a pipeline or knowledge base.
 
 Installation verifies hashes/digests, records files in `signalbox.lock.json`,
 and protects local edits. When upgrading a plugin folder, tracked obsolete

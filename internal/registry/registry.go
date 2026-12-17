@@ -1,11 +1,13 @@
-// Package registry shares pipelines and knowledge bases through a directory (or file share)
-// registry. Each published version is an immutable package:
+// Package registry shares pipelines, knowledge bases and plugins through a
+// directory (or file share) registry. Each package type has its own folder
+// and name namespace, and each published version is an immutable package:
 //
-//	<registry>/<name>/<version>/manifest.json
-//	<registry>/<name>/<version>/files/<project-relative path>
+//	<registry>/<type>/<name>/<version>/manifest.json
+//	<registry>/<type>/<name>/<version>/files/<project-relative path>
 //
-// The manifest records a sha256 for every file and a digest over all of them,
-// so installs can verify integrity and pin an exact package.
+// where <type> is pipelines, knowledge or plugins. The manifest records a
+// sha256 for every file and a digest over all of them, so installs can verify
+// integrity and pin an exact package.
 package registry
 
 import (
@@ -39,6 +41,37 @@ const (
 	KindKnowledge = "knowledge"
 	KindPlugin    = "plugin"
 )
+
+// Kinds lists the package kinds in display order.
+var Kinds = []string{KindPipeline, KindKnowledge, KindPlugin}
+
+// kindDirs maps each package kind to its top-level registry folder.
+var kindDirs = map[string]string{KindPipeline: "pipelines", KindKnowledge: "knowledge", KindPlugin: "plugins"}
+
+// KindDir returns the registry folder that holds packages of kind.
+func KindDir(kind string) string {
+	return kindDirs[kind]
+}
+
+// ParseKind accepts a package kind or its registry folder name.
+func ParseKind(s string) (string, bool) {
+	switch s {
+	case KindPipeline, "pipelines":
+		return KindPipeline, true
+	case KindKnowledge, "knowledge-base", "knowledge-bases":
+		return KindKnowledge, true
+	case KindPlugin, "plugins":
+		return KindPlugin, true
+	}
+	return "", false
+}
+
+func checkKind(kind string) error {
+	if _, ok := kindDirs[kind]; !ok {
+		return fmt.Errorf("unknown package type %q (use pipeline, knowledge or plugin)", kind)
+	}
+	return nil
+}
 
 // Package names are directory names on whatever file share hosts the
 // registry, so they are restricted to a portable subset: lowercase (no
@@ -101,19 +134,41 @@ type Registry struct {
 	Dir string
 }
 
-// Open returns the registry at dir, which must exist.
+// Open returns the registry at dir, which must exist and use typed folders.
 func Open(dir string) (*Registry, error) {
-	if dir == "" {
-		return nil, fmt.Errorf("no registry configured (set registry.path in %s or pass --registry)", config.FileName)
+	if err := checkRegistryDir(dir); err != nil {
+		return nil, err
 	}
-	info, err := os.Stat(dir)
+	legacy, err := legacyPackages(dir)
 	if err != nil {
 		return nil, fmt.Errorf("registry %s: %w", dir, err)
 	}
-	if !info.IsDir() {
-		return nil, fmt.Errorf("registry %s is not a directory", dir)
+	if len(legacy) > 0 {
+		names := legacy
+		if len(names) > 3 {
+			names = append(names[:3:3], fmt.Sprintf("and %d more", len(legacy)-3))
+		}
+		return nil, fmt.Errorf("registry %s uses the old flat layout (%s); run \"signalbox registry migrate\" to move its packages into pipelines/, knowledge/ and plugins/ folders", dir, strings.Join(names, ", "))
 	}
 	return &Registry{Dir: dir}, nil
+}
+
+func checkRegistryDir(dir string) error {
+	if dir == "" {
+		return fmt.Errorf("no registry configured (set registry.path in %s or pass --registry)", config.FileName)
+	}
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("registry %s: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("registry %s is not a directory", dir)
+	}
+	return nil
+}
+
+func (r *Registry) packageDir(kind, name string) string {
+	return filepath.Join(r.Dir, kindDirs[kind], name)
 }
 
 // ValidName reports whether name can be used as a package name.
@@ -138,37 +193,62 @@ func hashBytes(data []byte) string {
 }
 
 // Versions lists a package's published versions, newest first.
-func (r *Registry) Versions(name string) ([]string, error) {
+func (r *Registry) Versions(kind, name string) ([]string, error) {
+	if err := checkKind(kind); err != nil {
+		return nil, err
+	}
 	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid package name %q", name)
 	}
-	entries, err := os.ReadDir(filepath.Join(r.Dir, name))
+	dir := r.packageDir(kind, name)
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("package %q not found in registry", name)
+			return nil, fmt.Errorf("%s %q not found in registry", kindLabel(kind), name)
 		}
 		return nil, err
 	}
 	var versions []string
 	for _, e := range entries {
 		if e.IsDir() && pipeline.ValidVersion(e.Name()) {
-			if _, err := os.Stat(filepath.Join(r.Dir, name, e.Name(), ManifestFile)); err == nil {
+			if _, err := os.Stat(filepath.Join(dir, e.Name(), ManifestFile)); err == nil {
 				versions = append(versions, e.Name())
 			}
 		}
 	}
 	if len(versions) == 0 {
-		return nil, fmt.Errorf("package %q has no published versions", name)
+		return nil, fmt.Errorf("%s %q has no published versions", kindLabel(kind), name)
 	}
 	sort.Slice(versions, func(i, j int) bool { return pipeline.CompareVersions(versions[i], versions[j]) > 0 })
 	return versions, nil
 }
 
+// KindOf returns the only package kind that publishes name, for commands
+// that omit the kind.
+func (r *Registry) KindOf(name string) (string, error) {
+	if !ValidName(name) {
+		return "", fmt.Errorf("invalid package name %q", name)
+	}
+	var kinds []string
+	for _, kind := range Kinds {
+		if _, err := r.Versions(kind, name); err == nil {
+			kinds = append(kinds, kind)
+		}
+	}
+	switch len(kinds) {
+	case 0:
+		return "", fmt.Errorf("package %q not found in registry", name)
+	case 1:
+		return kinds[0], nil
+	}
+	return "", fmt.Errorf("%q is published as more than one type (%s); specify the type, e.g. %s %s", name, strings.Join(kinds, ", "), kinds[0], name)
+}
+
 // Resolve splits "name[@version]" and picks the newest version when none is
 // given.
-func (r *Registry) Resolve(ref string) (string, string, error) {
+func (r *Registry) Resolve(kind, ref string) (string, string, error) {
 	name, version, _ := strings.Cut(ref, "@")
-	versions, err := r.Versions(name)
+	versions, err := r.Versions(kind, name)
 	if err != nil {
 		return "", "", err
 	}
@@ -180,18 +260,21 @@ func (r *Registry) Resolve(ref string) (string, string, error) {
 			return name, v, nil
 		}
 	}
-	return "", "", fmt.Errorf("package %s has no version %s (available: %s)", name, version, strings.Join(versions, ", "))
+	return "", "", fmt.Errorf("%s %s has no version %s (available: %s)", kindLabel(kind), name, version, strings.Join(versions, ", "))
 }
 
 // Manifest reads a package version's manifest.
-func (r *Registry) Manifest(name, version string) (*Manifest, error) {
+func (r *Registry) Manifest(kind, name, version string) (*Manifest, error) {
+	if err := checkKind(kind); err != nil {
+		return nil, err
+	}
 	if !ValidName(name) || !pipeline.ValidVersion(version) {
 		return nil, fmt.Errorf("invalid package reference %s@%s", name, version)
 	}
-	data, err := os.ReadFile(filepath.Join(r.Dir, name, version, ManifestFile))
+	data, err := os.ReadFile(filepath.Join(r.packageDir(kind, name), version, ManifestFile))
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return nil, fmt.Errorf("package %s@%s not found in registry", name, version)
+			return nil, fmt.Errorf("%s %s@%s not found in registry", kindLabel(kind), name, version)
 		}
 		return nil, err
 	}
@@ -202,41 +285,54 @@ func (r *Registry) Manifest(name, version string) (*Manifest, error) {
 	if m.Name != name || m.Version != version {
 		return nil, fmt.Errorf("package %s@%s: manifest names %s@%s", name, version, m.Name, m.Version)
 	}
+	if m.PackageKind() != kind {
+		return nil, fmt.Errorf("package %s/%s@%s: manifest declares kind %q", kindDirs[kind], name, version, m.PackageKind())
+	}
 	return &m, nil
 }
 
 // Search lists packages whose name or latest description contains query
 // (case-insensitive); an empty query lists everything.
 func (r *Registry) Search(query string) ([]Summary, error) {
-	entries, err := os.ReadDir(r.Dir)
-	if err != nil {
-		return nil, err
-	}
 	query = strings.ToLower(strings.TrimSpace(query))
 	out := []Summary{}
-	for _, e := range entries {
-		if !e.IsDir() || !ValidName(e.Name()) {
+	for _, kind := range Kinds {
+		entries, err := os.ReadDir(filepath.Join(r.Dir, kindDirs[kind]))
+		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		versions, err := r.Versions(e.Name())
 		if err != nil {
-			continue
+			return nil, err
 		}
-		m, err := r.Manifest(e.Name(), versions[0])
-		if err != nil {
-			continue
+		for _, e := range entries {
+			if !e.IsDir() || !ValidName(e.Name()) {
+				continue
+			}
+			versions, err := r.Versions(kind, e.Name())
+			if err != nil {
+				continue
+			}
+			m, err := r.Manifest(kind, e.Name(), versions[0])
+			if err != nil {
+				continue
+			}
+			if query != "" && !strings.Contains(strings.ToLower(m.Name+" "+m.Description), query) {
+				continue
+			}
+			out = append(out, Summary{Kind: kind, Name: m.Name, Latest: m.Version, Description: m.Description, Versions: versions})
 		}
-		if query != "" && !strings.Contains(strings.ToLower(m.Name+" "+m.Description), query) {
-			continue
-		}
-		out = append(out, Summary{Kind: m.PackageKind(), Name: m.Name, Latest: m.Version, Description: m.Description, Versions: versions})
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	// Kinds were appended in display order, so a stable sort keeps them
+	// grouped for packages sharing a name.
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
 }
 
 // ReadFile returns one verified file from a package.
 func (r *Registry) ReadFile(m *Manifest, rel string) ([]byte, error) {
+	if err := checkKind(m.PackageKind()); err != nil {
+		return nil, err
+	}
 	for _, f := range m.Files {
 		if f.Path != rel {
 			continue
@@ -244,9 +340,10 @@ func (r *Registry) ReadFile(m *Manifest, rel string) ([]byte, error) {
 		if err := safeRel(rel); err != nil {
 			return nil, fmt.Errorf("package %s@%s: %w", m.Name, m.Version, err)
 		}
-		file := filepath.Join(r.Dir, m.Name, m.Version, "files", filepath.FromSlash(rel))
+		filesDir := filepath.Join(r.packageDir(m.PackageKind(), m.Name), m.Version, "files")
+		file := filepath.Join(filesDir, filepath.FromSlash(rel))
 		if strings.HasPrefix(rel, "plugins/") {
-			if err := plugin.CheckTarget(filepath.Join(r.Dir, m.Name, m.Version, "files"), rel); err != nil {
+			if err := plugin.CheckTarget(filesDir, rel); err != nil {
 				return nil, err
 			}
 			info, err := os.Stat(file)
@@ -347,19 +444,29 @@ func safeRel(rel string) error {
 }
 
 // checkNameClash refuses a name whose directory differs only by case from
-// one already in the registry (possible on case-sensitive shares populated
-// by hand), since it would merge with it on case-insensitive filesystems.
-func (r *Registry) checkNameClash(name string) error {
-	entries, err := os.ReadDir(r.Dir)
+// one already in the kind's folder (possible on case-sensitive shares
+// populated by hand), since it would merge with it on case-insensitive
+// filesystems.
+func (r *Registry) checkNameClash(kind, name string) error {
+	entries, err := os.ReadDir(filepath.Join(r.Dir, kindDirs[kind]))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
 	for _, e := range entries {
 		if e.IsDir() && e.Name() != name && strings.EqualFold(e.Name(), name) {
-			return fmt.Errorf("registry already has %q, which differs from %q only by case", e.Name(), name)
+			return fmt.Errorf("registry already has %s %q, which differs from %q only by case", kindLabel(kind), e.Name(), name)
 		}
 	}
 	return nil
+}
+
+// publishedVersions lists existing versions, treating a missing package as new.
+func (r *Registry) publishedVersions(kind, name string) []string {
+	versions, _ := r.Versions(kind, name)
+	return versions
 }
 
 // PublishOptions controls Publish.
@@ -376,7 +483,7 @@ func (r *Registry) Publish(cfg *config.Config, name string, opts PublishOptions)
 	if !ValidName(name) {
 		return nil, fmt.Errorf("pipeline name %q cannot be published: package names must be 1-64 lowercase letters, digits, '_' or '-' (they become directory names on the registry share)", name)
 	}
-	if err := r.checkNameClash(name); err != nil {
+	if err := r.checkNameClash(KindPipeline, name); err != nil {
 		return nil, err
 	}
 	root, err := filepath.Abs(cfg.Root)
@@ -395,16 +502,7 @@ func (r *Registry) Publish(cfg *config.Config, name string, opts PublishOptions)
 	if version == "" {
 		version = p.Version
 	}
-	existing, _ := r.Versions(name)
-	if len(existing) > 0 {
-		previous, err := r.Manifest(name, existing[0])
-		if err != nil {
-			return nil, err
-		}
-		if previous.PackageKind() != KindPipeline {
-			return nil, fmt.Errorf("package %q is already used by a %s; choose a different name", name, kindLabel(previous.PackageKind()))
-		}
-	}
+	existing := r.publishedVersions(KindPipeline, name)
 	if version == "" {
 		version = "0.1.0"
 		if len(existing) > 0 {
@@ -533,7 +631,10 @@ func (r *Registry) Publish(cfg *config.Config, name string, opts PublishOptions)
 // then renames it into place so incomplete packages are not advertised.
 func (r *Registry) publishContents(m *Manifest, contents map[string][]byte) (*Manifest, error) {
 	name, version := m.Name, m.Version
-	pkgDir := filepath.Join(r.Dir, name)
+	if err := checkKind(m.PackageKind()); err != nil {
+		return nil, err
+	}
+	pkgDir := r.packageDir(m.PackageKind(), name)
 	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
 		return nil, err
 	}
@@ -591,12 +692,12 @@ type InstallResult struct {
 // validate against the project's runtimes; all packages protect local edits.
 // Validation and conflict checks precede writes, but the per-file replacement
 // phase is not a transaction across the entire project.
-func (r *Registry) Install(cfg *config.Config, ref string, opts InstallOptions) (*InstallResult, error) {
-	name, version, err := r.Resolve(ref)
+func (r *Registry) Install(cfg *config.Config, kind, ref string, opts InstallOptions) (*InstallResult, error) {
+	name, version, err := r.Resolve(kind, ref)
 	if err != nil {
 		return nil, err
 	}
-	m, err := r.Manifest(name, version)
+	m, err := r.Manifest(kind, name, version)
 	if err != nil {
 		return nil, err
 	}
@@ -689,13 +790,14 @@ func (r *Registry) Install(cfg *config.Config, ref string, opts InstallOptions) 
 	if err != nil {
 		return nil, err
 	}
+	key := LockKey(kind, name)
 	installed := map[string]string{}
-	if prev, ok := lock.Packages[name]; ok {
+	if prev, ok := lock.Packages[key]; ok {
 		for _, f := range prev.Files {
 			installed[f.Path] = f.SHA256
 		}
 	}
-	removed, err := pluginRemovals(root, name, targets, installed, lock, opts.Force)
+	removed, err := pluginRemovals(root, key, targets, installed, lock, opts.Force)
 	if err != nil {
 		return nil, err
 	}
@@ -746,8 +848,8 @@ func (r *Registry) Install(cfg *config.Config, ref string, opts InstallOptions) 
 		}
 		lockFiles = append(lockFiles, File{Path: target, SHA256: hashBytes(contents[rel]), Size: int64(len(contents[rel]))})
 	}
-	lock.Packages[name] = LockEntry{
-		Kind:        m.PackageKind(),
+	lock.Packages[key] = LockEntry{
+		Kind:        kind,
 		Version:     version,
 		Digest:      m.Digest,
 		Registry:    r.Dir,
@@ -783,9 +885,22 @@ type LockEntry struct {
 	Files       []File    `json:"files"`
 }
 
-// Lock is the project's record of installed packages.
+// Lock is the project's record of installed packages, keyed by LockKey.
 type Lock struct {
 	Packages map[string]LockEntry `json:"packages"`
+}
+
+// LockKey identifies an installed package, since names repeat across kinds.
+func LockKey(kind, name string) string {
+	return kind + "/" + name
+}
+
+// SplitLockKey returns the kind and name of a lock key.
+func SplitLockKey(key string) (string, string) {
+	if kind, name, ok := strings.Cut(key, "/"); ok {
+		return kind, name
+	}
+	return KindPipeline, key
 }
 
 // ReadLock reads the project lock file; a missing file is an empty lock.
@@ -801,9 +916,24 @@ func ReadLock(root string) (*Lock, error) {
 	if err := json.Unmarshal(data, lock); err != nil {
 		return nil, fmt.Errorf("%s: %w", LockFile, err)
 	}
-	if lock.Packages == nil {
-		lock.Packages = map[string]LockEntry{}
+	// Lock files written before typed registry folders keyed entries by bare
+	// name, with an empty kind meaning pipeline.
+	packages := make(map[string]LockEntry, len(lock.Packages))
+	for key, entry := range lock.Packages {
+		if !strings.Contains(key, "/") {
+			if entry.Kind == "" {
+				entry.Kind = KindPipeline
+			}
+			key = LockKey(entry.Kind, key)
+			if _, typed := lock.Packages[key]; typed {
+				continue
+			}
+		} else if entry.Kind == "" {
+			entry.Kind, _ = SplitLockKey(key)
+		}
+		packages[key] = entry
 	}
+	lock.Packages = packages
 	return lock, nil
 }
 

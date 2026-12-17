@@ -19,7 +19,7 @@ func (r *Registry) PublishPlugin(cfg *config.Config, name string, opts PublishOp
 	if !ValidName(name) {
 		return nil, fmt.Errorf("invalid plugin package name %q", name)
 	}
-	if err := r.checkNameClash(name); err != nil {
+	if err := r.checkNameClash(KindPlugin, name); err != nil {
 		return nil, err
 	}
 	def, files, err := plugin.Load(cfg.Root, name)
@@ -27,10 +27,7 @@ func (r *Registry) PublishPlugin(cfg *config.Config, name string, opts PublishOp
 		return nil, err
 	}
 	version := opts.Version
-	versions, err := r.pluginVersions(name)
-	if err != nil {
-		return nil, err
-	}
+	versions := r.publishedVersions(KindPlugin, name)
 	if version == "" {
 		version = "0.1.0"
 		if len(versions) > 0 {
@@ -54,26 +51,6 @@ func (r *Registry) PublishPlugin(cfg *config.Config, name string, opts PublishOp
 		SchemaVersion: pipeline.SchemaVersion, PublishedAt: time.Now().UTC().Truncate(time.Second),
 		PublishedBy: opts.By, Entry: path.Join("plugins", name, plugin.Descriptor),
 	}, contents)
-}
-
-func (r *Registry) pluginVersions(name string) ([]string, error) {
-	if _, err := os.Stat(filepath.Join(r.Dir, name)); os.IsNotExist(err) {
-		return nil, nil
-	} else if err != nil {
-		return nil, err
-	}
-	versions, err := r.Versions(name)
-	if err != nil {
-		return nil, err
-	}
-	previous, err := r.Manifest(name, versions[0])
-	if err != nil {
-		return nil, err
-	}
-	if previous.PackageKind() != KindPlugin {
-		return nil, fmt.Errorf("package %q is already used by a %s; choose a different name", name, kindLabel(previous.PackageKind()))
-	}
-	return versions, nil
 }
 
 func kindLabel(kind string) string {
@@ -120,8 +97,9 @@ func validatePluginFolders(m *Manifest, contents map[string][]byte) error {
 }
 
 // pluginRemovals makes installed folders match their package exactly, without
-// deleting untracked files or files still owned by another installed package.
-func pluginRemovals(root, packageName string, targets, installed map[string]string, lock *Lock, force bool) ([]string, error) {
+// deleting untracked files or files still owned by another installed package
+// (lock entries other than packageKey).
+func pluginRemovals(root, packageKey string, targets, installed map[string]string, lock *Lock, force bool) ([]string, error) {
 	expected := map[string]bool{}
 	folders := map[string]bool{}
 	for _, target := range targets {
@@ -167,7 +145,7 @@ func pluginRemovals(root, packageName string, targets, installed map[string]stri
 				return fmt.Errorf("untracked plugin file %s is not in this package; move or remove it before installing (even with --force)", rel)
 			}
 			for owner, pkg := range lock.Packages {
-				if owner == packageName {
+				if owner == packageKey {
 					continue
 				}
 				for _, f := range pkg.Files {

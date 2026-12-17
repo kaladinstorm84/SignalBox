@@ -29,7 +29,7 @@ func TestRegistryPluginEndpoints(t *testing.T) {
 	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"kind":"plugin"`) {
 		t.Fatalf("publish: %d %s", rec.Code, rec.Body.String())
 	}
-	rec = call(pub, http.MethodGet, "/api/registry/example/1.0.0", "")
+	rec = call(pub, http.MethodGet, "/api/registry/plugin/example/1.0.0", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "Binary file: 2 bytes") {
 		t.Fatalf("inspect: %d %s", rec.Code, rec.Body.String())
 	}
@@ -40,7 +40,7 @@ func TestRegistryPluginEndpoints(t *testing.T) {
 	consumer, _, _ := registryProject(t, dir, map[string]string{
 		"pipelines/other.yaml": "name: other\nagents:\n  - id: a\n    runtime: mock\n",
 	})
-	rec = call(consumer, http.MethodPost, "/api/registry/install", `{"ref":"example@1.0.0"}`)
+	rec = call(consumer, http.MethodPost, "/api/registry/install", `{"kind":"plugin","ref":"example@1.0.0"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("install: %d %s", rec.Code, rec.Body.String())
 	}
