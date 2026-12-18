@@ -1,0 +1,13 @@
+name: notification-demo
+description: Enable desktop notifications on the dashboard before running this local review.
+notifications:
+  - {event: waiting_approval, channel: desktop}
+  - {event: execution_completed, channel: desktop}
+entry: prepare
+agents:
+  - id: prepare
+    runtime: mock
+    prompt: Prepare a message for review.
+    handoff: [review]
+  - id: review
+    type: approval

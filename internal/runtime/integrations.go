@@ -284,6 +284,12 @@ func SupportsModel(rc config.RuntimeConfig) bool {
 // referenced runtimes exist, code nodes are loadable, model overrides and MCP
 // opt-ins are supported by the chosen runtime, and MCP grants are allowed.
 func ValidatePipeline(cfg *config.Config, p *pipeline.Pipeline) error {
+	if err := cfg.ValidateDestinations(p.Notifications); err != nil {
+		return fmt.Errorf("pipeline %q: %w", p.Name, err)
+	}
+	if err := ValidateBudget(cfg, p, nil, p.Budget.WithDefaults(cfg.Budget)); err != nil {
+		return err
+	}
 	for i := range p.Nodes {
 		n := &p.Nodes[i]
 		if n.Type.BaseType() == pipeline.TypeCode {
@@ -372,6 +378,17 @@ func ValidateProject(cfg *config.Config, pipelines map[string]*pipeline.Pipeline
 	for _, name := range pipeline.Names(pipelines) {
 		if err := ValidatePipeline(cfg, pipelines[name]); err != nil {
 			return err
+		}
+		p := pipelines[name]
+		if len(p.References()) > 0 {
+			if err := ValidateBudget(cfg, p, pipelines, p.Budget.WithDefaults(cfg.Budget)); err != nil {
+				return err
+			}
+		}
+	}
+	for _, rule := range cfg.Notifications {
+		if rule.Pipeline != "" && pipelines[rule.Pipeline] == nil {
+			return fmt.Errorf("notification references unknown pipeline %q", rule.Pipeline)
 		}
 	}
 	for _, w := range cfg.Watchers {

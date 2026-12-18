@@ -12,12 +12,23 @@ Execution `status` reflects pending decisions, in order:
 `waiting_approval`, `waiting_manual_edit`, `waiting_retry`. Other branches
 can continue while a decision is pending.
 
+Budget requests use `waiting_approval` with run type `budget_approval`.
+`budget_change` records `resource`, `previous` and `proposed`; use the same
+`approve` endpoint with the request's `run_id`. Rejection stops the tree.
+Execution details include `usage` (subtree totals, `retries`, `revisions`,
+`agents`), optional `budget` (limits, active clock, reservations and pending
+run ID) and `deliveries`. `call_attempts` include duration, optional token
+`usage`, pricing snapshot and nullable `estimated_cost_usd`. See
+[Operational control](operational-control.md) for coverage and limit rules.
+
 | Method & path | Purpose |
 |---------------|---------|
 | `GET /api/meta` | Project name and `uploads` limits (`max_bytes`, `max_files`, `allowed_extensions`) |
+| `POST /api/notifications/desktop` | Lease one pending desktop notification for 30 seconds, or `null` when none is due |
+| `POST /api/notifications/desktop/{id}` | Acknowledge the leased notification with `{"attempt":1,"delivered":true}`; stale attempts return 409 |
 | `GET /api/dashboard?range=7d&pipeline=default` | Global live counts and recent history, plus filtered `analytics`; `range` is `24h`, `7d` (default), `30d`, or `all`; omit `pipeline` for all pipelines. Invalid ranges return 400. Responses are not cached. |
 | `GET /api/dashboard/active` | Unfiltered `in_progress` count and up to eight newest active top-level executions in `active`. Avoids loading retained history and analytics. Responses are not cached. |
-| `GET /api/pipelines` | Loaded pipeline definitions, including `params`, imported `sources`, optional `registry_sources` (package, kind, installed version), `input_schema`, `files` (the upload declaration), and each agent's `model`, `mcp`, `knowledge_bases`, `output` contract (`schema`, `on_invalid`, `max_repairs`) and `files`/`files_budget` |
+| `GET /api/pipelines` | Loaded pipeline definitions, including `params`, imported `sources`, optional `registry_sources` (package, kind, installed version), `input_schema`, `files` (the upload declaration), and each agent's `prompt` (as authored, with `${{ params.* }}` placeholders unresolved), `model`, `mcp`, `knowledge_bases`, `output` contract (`schema`, `on_invalid`, `max_repairs`) and `files`/`files_budget`; orchestrator `stages` include their synthesis `prompt` |
 | `GET /api/pipelines/{name}/export?format=python` | Download a standalone Python runner for the saved pipeline; defaults to Python. Returns an attachment, 404 for unknown pipelines, or 400 for unsupported workflow features/formats. See [Python export](command-line.md#export-a-standalone-python-runner) for supported semantics and prerequisites. |
 | `GET /api/schemas` | Project schema files: `dir`, `schemas` (`name`, `file`, `schema`, `used_by`), and load `errors` |
 | `GET /api/knowledge-bases` | Project knowledge base names, document names/sizes, and optional `registry_sources` (package, kind, installed version), including sources bundled with pipelines |
@@ -68,6 +79,11 @@ The existing global dashboard fields (`active_agents`, `in_progress`,
 
 `analytics` includes:
 
+- `usage`: retry and revision totals plus `agents` and `models` ordered by
+  estimated cost. `roots`, pipelines and daily cohorts include subtree
+  `usage` and nullable `estimated_usd_per_success`. Never add children to
+  root consumption. `token_calls` and `priced_calls` are coverage counts;
+  compare them to `calls - local_calls` before interpreting totals.
 - `range`, `pipeline`, `since` (null for `all`), `as_of`, and sorted
   `pipeline_names` (loaded and retained historical definitions).
 - `roots` and `children`: separate outcome metrics, with `total`, `terminal`,

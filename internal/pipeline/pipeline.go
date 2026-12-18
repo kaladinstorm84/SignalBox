@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kaladinstorm84/SignalBox/internal/config"
 	"github.com/kaladinstorm84/SignalBox/internal/plugin"
 	"github.com/kaladinstorm84/SignalBox/internal/schema"
 	"gopkg.in/yaml.v3"
@@ -302,7 +303,9 @@ type Pipeline struct {
 	// Files declares the uploaded files an execution accepts.
 	Files *FilesSpec `yaml:"files,omitempty"`
 	// Variables are environment variables set for all executions of this pipeline.
-	Variables map[string]string `yaml:"variables,omitempty"`
+	Variables     map[string]string     `yaml:"variables,omitempty"`
+	Budget        config.Budget         `yaml:"budget,omitempty"`
+	Notifications []config.Notification `yaml:"notifications,omitempty"`
 	// Sources lists files merged in through imports, in load order.
 	Sources []string `yaml:"-"`
 
@@ -489,6 +492,9 @@ func Names(m map[string]*Pipeline) []string {
 func (p *Pipeline) validate() error {
 	if p.Name == "" {
 		return fmt.Errorf("pipeline is missing a name")
+	}
+	if err := config.ValidateNotifications(p.Notifications, false); err != nil {
+		return fmt.Errorf("pipeline %q: %w", p.Name, err)
 	}
 	if p.Schema < 0 || p.Schema > SchemaVersion {
 		return fmt.Errorf("pipeline %q uses schema %d; this SignalBox supports schema %d or lower (upgrade SignalBox)", p.Name, p.Schema, SchemaVersion)

@@ -72,6 +72,7 @@ Quick links:
 | [Web UI and execution lifecycle](help/web-ui.md) | Pages, diagrams and detached workers |
 | [Command line](help/command-line.md) | Launch, approve, reject and manage executions |
 | [Retries, context and recovery](help/execution.md) | Failure handling, context strategies and restart |
+| [Operational control](help/operational-control.md) | Execution budgets, token and cost reporting, notifications and offline pipeline tests |
 | [Project configuration and watchers](help/configuration.md) | Project settings and automatic triggers |
 | [Pipeline, plugin and knowledge registry](help/registry.md) | Publish, install and track versioned packages |
 

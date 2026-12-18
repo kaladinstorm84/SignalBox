@@ -162,3 +162,29 @@ test('a narrow desktop window keeps navigation usable and diagrams independently
   await page.getByRole('navigation').getByRole('link', { name: 'Dashboard' }).click();
   await expect(page.getByRole('heading', { name: 'Dashboard', exact: true })).toBeVisible();
 });
+
+test('pipeline view shows each node prompt in a collapsed panel', async ({ page, signalbox }) => {
+  await page.goto(`${signalbox}/#/pipelines/view/control-centre`);
+  const main = page.getByRole('main');
+  await expect(main.locator('.node-prompt')).toHaveCount(3);
+  await expect(main.getByRole('group', { name: 'Prompt for review' })).toHaveCount(0);
+  const start = main.getByRole('group', { name: 'Prompt for start' });
+  await expect(start.locator('pre')).toBeHidden();
+  await start.getByText('prompt', { exact: true }).click();
+  await expect(start.locator('pre')).toHaveText('Process the input.');
+
+  await page.route('**/api/pipelines', route => route.fulfill({ json: [{
+    name: 'staged', entry: 'lead', nodes: [
+      { id: 'lead', type: 'orchestrator', runtime: 'mock', prompt: 'Wrap up.', stages: [
+        { id: 'gather', agents: ['worker'], prompt: 'Merge findings.' }, { id: 'polish', agents: ['editor'] }] },
+      { id: 'worker', type: 'standard', runtime: 'mock' },
+      { id: 'editor', type: 'standard', runtime: 'mock' },
+    ],
+  }] }));
+  await page.goto(`${signalbox}/#/pipelines/view/staged`);
+  await expect(main.locator('.node-prompt')).toHaveCount(1);
+  const lead = main.getByRole('group', { name: 'Prompt for lead' });
+  await lead.getByText('prompts (2)', { exact: true }).click();
+  await expect(lead.locator('.node-prompt-label')).toHaveText(['stage gather', 'final synthesis']);
+  await expect(lead.locator('pre')).toHaveText(['Merge findings.', 'Wrap up.']);
+});

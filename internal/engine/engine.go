@@ -48,6 +48,10 @@ type Engine struct {
 
 // liveExec is the in-memory state wrapped around a persisted Execution.
 type liveExec struct {
+	parent          *liveExec
+	meter           budgetMeter
+	retriedChild    bool
+	revisedChild    bool
 	exec            *Execution
 	p               *pipeline.Pipeline
 	memorySnapshot  string
@@ -295,6 +299,10 @@ func (eng *Engine) startLocked(spec startSpec) (*liveExec, error) {
 			return nil, err
 		}
 	}
+	limits, err := eng.executionLimits(p, spec.parent)
+	if err != nil {
+		return nil, err
+	}
 	for _, id := range []string{spec.from, spec.until} {
 		if id != "" && p.Node(id) == nil {
 			return nil, fmt.Errorf("pipeline %q has no agent %q", spec.pipeline, id)
@@ -347,6 +355,10 @@ func (eng *Engine) startLocked(spec startSpec) (*liveExec, error) {
 	}
 	le.exec.Files = files
 
+	if spec.parent != nil {
+		le.parent = eng.execs[spec.parent.Execution]
+	}
+	eng.initOperations(le, limits)
 	eng.execs[le.exec.ID] = le
 	eng.deliverLocked(le, le.entryID(), spec.input, "", nil)
 	eng.persistLocked(le)
@@ -369,8 +381,12 @@ func (eng *Engine) Approve(execID, runID string, approved bool, approvedBy, comm
 	le = ownerLocked(le, func(x *liveExec) bool {
 		_, gate := x.approvals[runID]
 		_, memory := x.memoryApprovals[runID]
-		return gate || memory
+		return gate || memory || x.budgetRequest(runID)
 	})
+	if le.budgetRequest(runID) {
+		defer eng.mu.Unlock()
+		return eng.resolveBudgetLocked(le, approved, approvedBy, comment)
+	}
 	if _, ok := le.memoryApprovals[runID]; ok {
 		eng.mu.Unlock()
 		return eng.SaveToMemoryContent(execID, runID, approved, approvedBy, "", false, comment)
@@ -479,6 +495,7 @@ func (eng *Engine) ResolveFailure(execID, runID string, retry bool) error {
 	if retry {
 		pending.run.Error = ""
 		pending.run.Retries++
+		pending.run.retrying = true
 	}
 	eng.persistLocked(le)
 	pending.ch <- retry
@@ -975,11 +992,11 @@ func (eng *Engine) runNode(le *liveExec, run *NodeRun, node *pipeline.Node, octx
 			eng.finishRunErr(le, run, node, octx, err)
 			return
 		}
-		invokeWith = func(input string, _ int) (string, error) {
+		invokeWith = func(input string, retry int) (string, error) {
 			req := runtime.Request{Input: input}
 			req.Variables = eng.mergeVariables(node, le.p)
 			delivery.apply(&req)
-			return rt.Invoke(le.ctx, req)
+			return eng.invokeRuntime(le, run, rt, string(node.Type), node.ID, retry, req, true, nil)
 		}
 	} else {
 		invokeWith = func(input string, retry int) (string, error) {
@@ -1055,6 +1072,7 @@ func (eng *Engine) runApproval(le *liveExec, run *NodeRun, node *pipeline.Node, 
 	run.StartedAt = &now
 	ch := make(chan approvalDecision, 1)
 	le.approvals[run.ID] = ch
+	le.exec.notify("waiting_approval", run)
 	eng.persistLocked(le)
 	eng.mu.Unlock()
 
@@ -1110,6 +1128,7 @@ func (eng *Engine) runSaveToMemory(le *liveExec, run *NodeRun, node *pipeline.No
 	}
 	ch := make(chan memoryApprovalDecision, 1)
 	le.memoryApprovals[run.ID] = ch
+	le.exec.notify("waiting_approval", run)
 	eng.persistLocked(le)
 	eng.mu.Unlock()
 
@@ -1318,6 +1337,7 @@ func (eng *Engine) runManualEdit(le *liveExec, run *NodeRun, node *pipeline.Node
 	}
 	ch := make(chan manualEditDecision, 1)
 	le.manualEdits[run.ID] = ch
+	le.exec.notify("waiting_manual_edit", run)
 	eng.persistLocked(le)
 	eng.mu.Unlock()
 
@@ -1380,6 +1400,7 @@ func (eng *Engine) finishRunRejected(le *liveExec, run *NodeRun, node *pipeline.
 			limitReached = true
 			if hasGateEscalateRoute(node) {
 				run.GateEscalation = "rework_limit"
+				le.exec.notify("llm_gate_escalated", run)
 				run.Comment = appendGateEscalationNote(note, node.MaxReworks)
 				selected := selectHandoffs(node, OutcomeEscalate, nil)
 				eng.deactivateHandoffsLocked(le, node, selected, octx, nil)
@@ -1449,6 +1470,7 @@ func (eng *Engine) finishRunEscalated(le *liveExec, run *NodeRun, node *pipeline
 	run.Status = StatusRejected
 	run.FinishedAt = &now
 	run.GateEscalation = reason
+	le.exec.notify("llm_gate_escalated", run)
 	run.Output = run.Input
 	routes := selectHandoffs(node, OutcomeEscalate, nil)
 	if len(routes) == 0 {
@@ -2111,7 +2133,7 @@ func (eng *Engine) invokeWithRetries(le *liveExec, run *NodeRun, policy *pipelin
 	}
 	automaticRetries := 0
 	for {
-		if err := le.ctx.Err(); err != nil {
+		if err := eng.awaitBudget(le); err != nil {
 			return "", err
 		}
 		if useSlot {
@@ -2143,6 +2165,22 @@ func (eng *Engine) invokeWithRetries(le *liveExec, run *NodeRun, policy *pipelin
 		if useSlot {
 			<-eng.callSlots
 		}
+		// A reservation or decision must never occupy a project call slot.
+		var hold *budgetHold
+		if errors.As(err, &hold) {
+			select {
+			case <-hold.changed:
+				continue
+			case <-le.ctx.Done():
+				return "", le.ctx.Err()
+			}
+		}
+		if waitErr := eng.awaitBudget(le); waitErr != nil {
+			if err != nil {
+				return out, err
+			}
+			return "", waitErr
+		}
 		if err == nil {
 			return out, nil
 		}
@@ -2163,6 +2201,7 @@ func (eng *Engine) invokeWithRetries(le *liveExec, run *NodeRun, policy *pipelin
 			}
 			automaticRetries++
 			run.Retries++
+			run.retrying = true
 			run.Error = err.Error()
 			log.Printf("execution %s: node %s run %s call failed; automatic retry %d/%d: %v",
 				le.exec.ID, run.NodeID, run.ID, automaticRetries, maxRetries, err)
@@ -2197,6 +2236,7 @@ func (eng *Engine) invokeWithRetries(le *liveExec, run *NodeRun, policy *pipelin
 		log.Printf("execution %s: node %s run %s call failed; awaiting manual retry: %v",
 			le.exec.ID, run.NodeID, run.ID, err)
 		le.retries[run.ID] = pending
+		le.exec.notify("waiting_retry", run)
 		eng.persistLocked(le)
 		eng.mu.Unlock()
 
@@ -2245,7 +2285,7 @@ func (le *liveExec) activityStatus() Status {
 	if le.exec.Status.Terminal() {
 		return le.exec.Status
 	}
-	approval := len(le.approvals)+len(le.memoryApprovals) > 0
+	approval := len(le.approvals)+len(le.memoryApprovals) > 0 || le.meter.gate != nil
 	edit := len(le.manualEdits) > 0
 	retry := len(le.retries) > 0
 	for _, child := range le.children {
@@ -2274,7 +2314,11 @@ func (le *liveExec) activityStatus() Status {
 // a successful save. Owned-write failures fence the engine rather than letting
 // work proceed with state that its controlling process cannot observe.
 func (eng *Engine) persistLocked(le *liveExec) {
+	if le.exec.Status.Terminal() && le.meter.gate != nil {
+		le.closeBudgetGate(StatusCanceled)
+	}
 	le.exec.Status = le.activityStatus()
+	eng.syncClockLocked(le)
 	if link := le.exec.Parent; link != nil {
 		if parent := eng.execs[link.Execution]; parent != nil && parent.activityStatus() != parent.exec.Status {
 			eng.persistLocked(parent)
@@ -2286,7 +2330,7 @@ func (eng *Engine) persistLocked(le *liveExec) {
 	if eng.store != nil {
 		if err := eng.store.Save(le.exec); err != nil {
 			log.Printf("persisting execution %s: %v", le.exec.ID, err)
-			if eng.store.owner != "" {
+			if eng.store.owner != "" || le.exec.Budget != nil {
 				eng.failPersistenceLocked(err)
 			}
 			return

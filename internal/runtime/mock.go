@@ -6,16 +6,28 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/kaladinstorm84/SignalBox/internal/config"
 )
 
 // Mock is a deterministic runtime for tests and the out-of-the-box demo
 // pipeline. It echoes a summary of what it was asked to do.
 type Mock struct {
 	RuntimeName string
+	options     config.RuntimeConfig
 	// Handler, when set, overrides the default echo behaviour (tests).
 	Handler func(ctx context.Context, req Request) (string, error)
 	// Delay simulates processing time.
 	Delay time.Duration
+}
+
+// ScriptedRegistry never constructs provider clients or command adapters.
+func ScriptedRegistry(cfg *config.Config, handler func(context.Context, Request) (string, error)) *Registry {
+	r := &Registry{runtimes: map[string]Runtime{}, mcp: cfg.MCP}
+	for name, options := range cfg.Runtimes {
+		r.Register(&Mock{RuntimeName: name, options: options, Handler: handler})
+	}
+	return r
 }
 
 func (m *Mock) Name() string {

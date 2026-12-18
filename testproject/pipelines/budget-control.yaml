@@ -1,0 +1,14 @@
+name: budget-control
+description: Two mock calls share one call of budget. Review the extension to finish.
+budget:
+  max_calls: 1
+  on_exceeded: approval
+entry: prepare
+agents:
+  - id: prepare
+    runtime: mock
+    prompt: Prepare a short outline.
+    handoff: [finish]
+  - id: finish
+    runtime: mock
+    prompt: Complete the outline.

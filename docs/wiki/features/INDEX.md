@@ -8,6 +8,7 @@ Comprehensive documentation of SignalBox features.
 - **[Pipelines](../../../help/pipelines.md)** — Define multi-step workflows with approval gates and conditional routing
 - **[Runtimes](../../../help/runtimes.md)** — Execute agents with OpenAI, Claude, Copilot, custom CLI, or mock
 - **[Execution Flow](../../../help/execution.md)** — How pipelines execute, state management, and error handling
+- **[Operational Control](../../../help/operational-control.md)** — Budgets, usage, notifications and offline tests
 - **[Sessions](../../../help/sessions.md)** — Track execution history, conversation state, and results
 
 ### Data & Integration

@@ -91,6 +91,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /api/meta", s.handleMeta)
 	mux.HandleFunc("GET /api/dashboard", s.handleDashboard)
 	mux.HandleFunc("GET /api/dashboard/active", s.handleDashboardActive)
+	mux.HandleFunc("POST /api/notifications/desktop", s.handleDesktopNotification)
+	mux.HandleFunc("POST /api/notifications/desktop/{id}", s.handleDesktopResult)
 	mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	mux.HandleFunc("PUT /api/settings", s.handleSaveSettings)
 	mux.HandleFunc("GET /api/watchers", s.handleGetWatchers)
@@ -229,15 +231,17 @@ func (s *Server) handleMeta(w http.ResponseWriter, r *http.Request) {
 
 // pipelineView is the API projection of a pipeline definition.
 type pipelineView struct {
-	RegistrySources []registrySource    `json:"registry_sources,omitempty"`
-	Name            string              `json:"name"`
-	Description     string              `json:"description,omitempty"`
-	Entry           string              `json:"entry"`
-	Params          []paramView         `json:"params,omitempty"`
-	Sources         []string            `json:"sources,omitempty"`
-	InputSchema     string              `json:"input_schema,omitempty"`
-	Files           *pipeline.FilesSpec `json:"files,omitempty"`
-	Nodes           []nodeView          `json:"nodes"`
+	Budget          *config.Budget        `json:"budget,omitempty"`
+	Notifications   []config.Notification `json:"notifications,omitempty"`
+	RegistrySources []registrySource      `json:"registry_sources,omitempty"`
+	Name            string                `json:"name"`
+	Description     string                `json:"description,omitempty"`
+	Entry           string                `json:"entry"`
+	Params          []paramView           `json:"params,omitempty"`
+	Sources         []string              `json:"sources,omitempty"`
+	InputSchema     string                `json:"input_schema,omitempty"`
+	Files           *pipeline.FilesSpec   `json:"files,omitempty"`
+	Nodes           []nodeView            `json:"nodes"`
 }
 
 type paramView struct {
@@ -251,6 +255,7 @@ type nodeView struct {
 	Type            string                  `json:"type"`
 	Description     string                  `json:"description,omitempty"`
 	Runtime         string                  `json:"runtime,omitempty"`
+	Prompt          string                  `json:"prompt,omitempty"`
 	Language        string                  `json:"language,omitempty"`
 	CodeSource      string                  `json:"code_source,omitempty"`
 	OpenSpec        *pipeline.OpenSpecSpec  `json:"openspec,omitempty"`
@@ -298,6 +303,7 @@ type handoffView struct {
 type stageView struct {
 	ID     string   `json:"id"`
 	Agents []string `json:"agents"`
+	Prompt string   `json:"prompt,omitempty"`
 }
 
 func (s *Server) handlePipelines(w http.ResponseWriter, r *http.Request) {
@@ -316,6 +322,10 @@ func (s *Server) handlePipelines(w http.ResponseWriter, r *http.Request) {
 	for _, name := range pipeline.Names(ps) {
 		p := ps[name]
 		pv := pipelineView{Name: p.Name, Description: p.Description, Entry: p.Entry, Sources: p.Sources, InputSchema: p.InputSchema(), Files: p.Files}
+		pv.Notifications = p.Notifications
+		if p.Budget != (config.Budget{}) {
+			pv.Budget = &p.Budget
+		}
 		pv.RegistrySources = sources[p.Name]
 		for _, param := range p.ParamNames() {
 			pv.Params = append(pv.Params, paramView{Name: param, Param: *p.Params[param]})
@@ -327,6 +337,7 @@ func (s *Server) handlePipelines(w http.ResponseWriter, r *http.Request) {
 				Type:            string(n.Type),
 				Description:     n.Description,
 				Runtime:         n.Runtime,
+				Prompt:          n.Prompt,
 				Language:        n.Language,
 				CodeSource:      n.CodeSource,
 				OpenSpec:        n.OpenSpec,
@@ -362,7 +373,7 @@ func (s *Server) handlePipelines(w http.ResponseWriter, r *http.Request) {
 				nv.Handoff = append(nv.Handoff, handoffView{To: route.To, Condition: route.Condition})
 			}
 			for _, st := range n.Stages {
-				nv.Stages = append(nv.Stages, stageView{ID: st.ID, Agents: st.Agents})
+				nv.Stages = append(nv.Stages, stageView{ID: st.ID, Agents: st.Agents, Prompt: st.Prompt})
 			}
 			pv.Nodes = append(pv.Nodes, nv)
 		}
@@ -544,7 +555,57 @@ func (s *Server) handleGetExecution(w http.ResponseWriter, r *http.Request) {
 		run.OutputHTML = rendered.String()
 	}
 	exec.Surfaced = s.eng.SurfacedRuns(exec.ID)
+	if store := s.eng.Store(); store != nil && len(exec.NotificationRules) != 0 {
+		exec.Deliveries, err = store.Notifications.History(exec.ID)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err)
+			return
+		}
+	}
 	writeJSON(w, http.StatusOK, exec)
+}
+
+func (s *Server) handleDesktopNotification(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("cross-origin notification request"))
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	store := s.eng.Store()
+	if store == nil {
+		writeJSON(w, http.StatusOK, nil)
+		return
+	}
+	next, err := store.Notifications.Claim(true)
+	if err != nil {
+		writeErr(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, next)
+}
+
+func (s *Server) handleDesktopResult(w http.ResponseWriter, r *http.Request) {
+	if !sameOrigin(r) {
+		writeErr(w, http.StatusForbidden, fmt.Errorf("cross-origin notification request"))
+		return
+	}
+	var result struct {
+		Attempt   int   `json:"attempt"`
+		Delivered *bool `json:"delivered"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&result); err != nil || result.Attempt <= 0 || result.Delivered == nil {
+		writeErr(w, http.StatusBadRequest, fmt.Errorf("attempt and delivered are required"))
+		return
+	}
+	if s.eng.Store() == nil {
+		writeErr(w, http.StatusNotFound, fmt.Errorf("notifications unavailable"))
+		return
+	}
+	if err := s.eng.Store().Notifications.DesktopResult(r.PathValue("id"), result.Attempt, *result.Delivered); err != nil {
+		writeErr(w, http.StatusConflict, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
 func (s *Server) handleApprove(w http.ResponseWriter, r *http.Request) {

@@ -1357,6 +1357,77 @@ agents:
 	}
 }
 
+func TestPipelineViewIncludesAuthoredPrompts(t *testing.T) {
+	p, err := pipeline.Parse([]byte(`
+name: prompts
+params:
+  topic: {default: queues}
+entry: lead
+agents:
+  - id: lead
+    type: orchestrator
+    runtime: mock
+    prompt: Summarise everything.
+    stages:
+      - id: research
+        agents: [researcher]
+        prompt: Merge findings on ${{ params.topic }}.
+      - id: draft
+        agents: [writer]
+    handoff: [review]
+  - id: researcher
+    runtime: mock
+    prompt: Research ${{ params.topic }}.
+  - id: writer
+    runtime: mock
+  - id: review
+    type: approval
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry, err := runtime.NewRegistry(map[string]config.RuntimeConfig{"mock": {Type: "mock"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pipelines := map[string]*pipeline.Pipeline{p.Name: p}
+	eng, err := engine.New(pipelines, registry, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := New(eng, "test", func() (map[string]*pipeline.Pipeline, error) { return pipelines, nil }, nil, nil).Handler()
+	response := httptest.NewRecorder()
+	handler.ServeHTTP(response, httptest.NewRequest(http.MethodGet, "/api/pipelines", nil))
+	var views []pipelineView
+	if err := json.Unmarshal(response.Body.Bytes(), &views); err != nil {
+		t.Fatal(err)
+	}
+	if len(views) != 1 || len(views[0].Nodes) != 4 {
+		t.Fatalf("pipelines = %s", response.Body.String())
+	}
+	prompts := map[string]string{}
+	var stages []stageView
+	for _, n := range views[0].Nodes {
+		prompts[n.ID] = n.Prompt
+		if n.ID == "lead" {
+			stages = n.Stages
+		}
+	}
+	// Prompts are shown as authored, with parameter placeholders unresolved.
+	want := map[string]string{"lead": "Summarise everything.", "researcher": "Research ${{ params.topic }}.", "writer": "", "review": ""}
+	for id, prompt := range want {
+		if prompts[id] != prompt {
+			t.Errorf("node %s prompt = %q, want %q", id, prompts[id], prompt)
+		}
+	}
+	if len(stages) != 2 || stages[0].Prompt != "Merge findings on ${{ params.topic }}." || stages[1].Prompt != "" {
+		t.Fatalf("stages = %+v", stages)
+	}
+	if strings.Contains(response.Body.String(), `"prompt":""`) {
+		t.Fatalf("empty prompts should be omitted: %s", response.Body.String())
+	}
+}
+
 func TestSchemasAPIAndStructuredPipelineView(t *testing.T) {
 	root := t.TempDir()
 	files := map[string]string{

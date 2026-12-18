@@ -12,6 +12,10 @@ The interface uses a digital rail control-centre theme: track-inspired navigatio
 signal-coloured statuses, and pipeline diagrams. It respects the system's
 reduced-motion preference.
 
+See [Operational control](operational-control.md) to enable desktop alerts,
+read usage and cost coverage, review a proposed budget extension or check
+notification delivery history on an execution.
+
 - **Dashboard** — the default landing page. The in-progress pipeline list
   refreshes every two seconds while the live tab is open; other dashboard data
   refreshes every minute. Reporting filters refresh the report immediately.
@@ -78,7 +82,11 @@ reduced-motion preference.
   disk, so added and edited pipelines are available without restarting the server.
 - **Pipelines** — a searchable board of pipeline tiles for the loaded definitions.
   Choose a tile to see just that pipeline's agents, types, runtimes, handoffs,
-  and stages. A searchable, scrollable submenu under **Pipelines** lets you
+  and stages. Each agent with a prompt has a collapsed **prompt** panel beneath
+  its row showing the prompt as written in the YAML (parameter placeholders such
+  as `${{ params.topic }}` are left unresolved); orchestrators list each stage's
+  synthesis prompt followed by the final synthesis prompt. A searchable,
+  scrollable submenu under **Pipelines** lets you
   switch between definitions; **All pipelines** returns to the board and schemas.
   Pipeline detail links can be bookmarked, and **Run** preselects that pipeline.
   The dropdown arrow beside **Run** offers **Export Python** (download a Python

@@ -164,7 +164,7 @@ func (s *Server) handleSavePipelineFile(w http.ResponseWriter, r *http.Request) 
 			others[other.Name] = other
 		}
 	}
-	if err := newReferenceError(others, filepath.Join(dir, filename), p, opts); err != nil {
+	if err := newReferenceError(others, filepath.Join(dir, filename), p, opts, cfg); err != nil {
 		writeErr(w, http.StatusBadRequest, err)
 		return
 	}
@@ -243,8 +243,8 @@ func createPipelineFile(path string, content []byte) error {
 // newReferenceError reports pipeline-chaining problems that saving p to
 // path would introduce (a broken reference from or to p, or a cycle).
 // Problems already present before the save are not blamed on it.
-func newReferenceError(others map[string]*pipeline.Pipeline, path string, p *pipeline.Pipeline, opts pipeline.Options) error {
-	with := func(extra *pipeline.Pipeline) map[string]*pipeline.Pipeline {
+func newReferenceError(others map[string]*pipeline.Pipeline, path string, p *pipeline.Pipeline, opts pipeline.Options, cfg *config.Config) error {
+	problems := func(extra *pipeline.Pipeline) []error {
 		set := make(map[string]*pipeline.Pipeline, len(others)+1)
 		for name, other := range others {
 			set[name] = other
@@ -252,19 +252,26 @@ func newReferenceError(others map[string]*pipeline.Pipeline, path string, p *pip
 		if extra != nil {
 			set[extra.Name] = extra
 		}
-		return set
+		errs := pipeline.CheckReferences(set)
+		for _, name := range pipeline.Names(set) {
+			root := set[name]
+			if err := runtime.ValidateBudget(cfg, root, set, root.Budget.WithDefaults(cfg.Budget)); err != nil {
+				errs = append(errs, err)
+			}
+		}
+		for _, rule := range cfg.Notifications {
+			if rule.Pipeline != "" && set[rule.Pipeline] == nil {
+				errs = append(errs, fmt.Errorf("notification references unknown pipeline %q", rule.Pipeline))
+			}
+		}
+		return errs
 	}
 	existing := map[string]bool{}
-	if previous, err := pipeline.Load(path, opts); err == nil {
-		for _, err := range pipeline.CheckReferences(with(previous)) {
-			existing[err.Error()] = true
-		}
-	} else {
-		for _, err := range pipeline.CheckReferences(with(nil)) {
-			existing[err.Error()] = true
-		}
+	previous, _ := pipeline.Load(path, opts)
+	for _, err := range problems(previous) {
+		existing[err.Error()] = true
 	}
-	for _, err := range pipeline.CheckReferences(with(p)) {
+	for _, err := range problems(p) {
 		if !existing[err.Error()] {
 			return err
 		}

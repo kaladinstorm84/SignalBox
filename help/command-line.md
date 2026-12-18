@@ -30,13 +30,17 @@ it automatically; otherwise they list the candidates and ask for `--run`.
 `show` prints the run table, including reused runs and restart warnings.
 `signalbox help executions` and `signalbox help registry` print the details.
 
-`signalbox run` prompts for approvals on the terminal; pass `--yes` to
-auto-approve every gate (useful in scripts/CI). Pass pipeline parameters with
+`signalbox run` prompts for approvals on the terminal; `--yes` approves
+ordinary gates, never budget increases or memory updates. Inspect the
+proposed limit with `show` before approving a budget request. Pass pipeline parameters with
 a repeatable `--param name=value`. `signalbox serve --addr
 127.0.0.1:8485` overrides the configured listen address; `signalbox version`
 prints the build version. Tagged `go install` builds report their module version
 automatically (including prereleases and commit pseudo-versions). Release
 workflow stamps take precedence; unstamped local source builds report `dev`.
+
+`signalbox test [pipeline]` runs the [offline YAML test pilot](operational-control.md#offline-pipeline-test-pilot).
+Test cases use scripted responses, not live models or project execution storage.
 
 ## Export a standalone Python runner
 
@@ -69,7 +73,7 @@ them. Human rejection uses the explicit earlier rejection target, the last
 approved checkpoint, or immediate upstream work, as in SignalBox.
 Presentation-only Markdown formatting is not needed in a terminal.
 
-Parallel branches/joins, conditional or templated handoffs, rejection-only
+Execution budgets, notifications, parallel branches/joins, conditional or templated handoffs, rejection-only
 branches, other node/runtime types, retries, schemas, MCP pass-through,
 knowledge bases, uploaded files, and parameterized runtime settings are
 rejected at export time, not silently omitted.

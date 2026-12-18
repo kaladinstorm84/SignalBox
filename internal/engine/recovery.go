@@ -149,7 +149,7 @@ func RestartPoint(e *Execution) (runID, stage string, err error) {
 	pick := func(statuses ...Status) *NodeRun {
 		for i := len(e.Runs) - 1; i >= 0; i-- {
 			for _, status := range statuses {
-				if e.Runs[i].Status == status {
+				if e.Runs[i].Status == status && e.Runs[i].BudgetChange == nil {
 					return e.Runs[i]
 				}
 			}
@@ -243,6 +243,10 @@ func (eng *Engine) Restart(execID string, opts RestartOptions) (string, error) {
 	p, params, err := template.WithParams(source.Params)
 	if err != nil {
 		return "", fmt.Errorf("pipeline %q no longer accepts this execution's params: %w", source.Pipeline, err)
+	}
+	limits, err := eng.executionLimits(p, nil)
+	if err != nil {
+		return "", err
 	}
 	node := p.Node(selected.NodeID)
 	if node == nil {
@@ -351,7 +355,7 @@ func (eng *Engine) Restart(execID string, opts RestartOptions) (string, error) {
 	// Carry completed history that the restart does not invalidate.
 	carried := map[string]bool{}
 	for _, run := range source.Runs {
-		if run.ID == selected.ID || run.StageID != "" {
+		if run.ID == selected.ID || run.StageID != "" || run.BudgetChange != nil {
 			continue
 		}
 		if run.Status != StatusCompleted && run.Status != StatusRejected {
@@ -419,6 +423,7 @@ func (eng *Engine) Restart(execID string, opts RestartOptions) (string, error) {
 
 	le.exec.Runs = append(le.exec.Runs, rootRun)
 	le.liveRuns = 1
+	eng.initOperations(le, limits)
 	eng.execs[le.exec.ID] = le
 
 	// Replay handoffs from carried runs into nodes that will run again, so
@@ -516,6 +521,9 @@ func selectRestartRun(source *Execution, opts RestartOptions) (*NodeRun, string,
 	for _, run := range source.Runs {
 		if run.ID != runID {
 			continue
+		}
+		if run.BudgetChange != nil {
+			return nil, "", fmt.Errorf("a budget decision is not a restart point; select a pipeline node")
 		}
 		if run.StageID != "" {
 			return nil, "", fmt.Errorf("run %q is inside stage %q of an orchestrator; restart orchestrator run %q from that stage instead", runID, run.StageID, run.OrchRunID)

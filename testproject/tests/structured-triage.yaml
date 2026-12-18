@@ -1,0 +1,40 @@
+pipeline: structured-triage
+tests:
+  - name: Low confidence requires human review before sending
+    input:
+      customer: Acme
+      summary: Invoice total does not match the order
+      amount: 1200
+    mocks:
+      triage:
+        category: billing
+        severity: high
+        summary: Invoice discrepancy
+        actions:
+          - owner: finance
+            step: Verify the invoice amount
+      on_call: Please confirm the disputed invoice amount.
+      review:
+        decision: approve
+        feedback: Human verification required.
+        confidence: low
+    expect:
+      visited: [triage, on_call, review, double_check]
+      waiting_at: double_check
+      not_visited: [support_queue, send]
+
+  - name: High confidence takes the support route without a second review
+    input: {customer: Acme, summary: "How do I change my address?"}
+    mocks:
+      triage:
+        category: account
+        severity: low
+        summary: Account settings
+        actions: [{owner: support, step: Share the address change guide}]
+      support_queue: Change your address in account settings.
+      review: {decision: approve, feedback: Verified, confidence: high}
+      send: Ready to send.
+    expect:
+      status: completed
+      visited: [triage, support_queue, review, send]
+      not_visited: [on_call, double_check]

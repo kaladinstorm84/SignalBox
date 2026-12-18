@@ -333,6 +333,10 @@ func opsShow(execURL string, asJSON bool, out io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(out, "Execution %s\nPipeline:  %s\nStatus:    %s\nCreated:   %s\n", exec.ID, exec.Pipeline, exec.Status, exec.CreatedAt.Local().Format("2006-01-02 15:04:05"))
+	printUsage(out, exec)
+	for _, d := range exec.Deliveries {
+		fmt.Fprintf(out, "Alert:     %s via %s %s (%d attempts) %s\n", d.Event.Event, d.Channel, d.Status, d.Attempts, d.Error)
+	}
 	if exec.Error != "" {
 		fmt.Fprintf(out, "Error:     %s\n", exec.Error)
 	}
@@ -382,6 +386,9 @@ func opsShow(execURL string, asJSON bool, out io.Writer) error {
 			node = "  " + node + " [" + run.StageID + "]"
 		}
 		var notes []string
+		if run.BudgetChange != nil {
+			notes = append(notes, run.Input)
+		}
 		if run.ReusedFrom != "" {
 			notes = append(notes, "reused from "+run.ReusedFrom)
 		}
@@ -400,9 +407,46 @@ func opsShow(execURL string, asJSON bool, out io.Writer) error {
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", run.ID, node, run.Type, run.Status, strings.Join(notes, "; "))
 	}
 	for _, s := range exec.Surfaced {
-		fmt.Fprintf(w, "%s\t  %s\t%s\t%s\t%s\n", s.Run.ID, s.Run.NodeID, s.Run.Type, s.Run.Status, "in child "+s.Execution+" ("+s.Pipeline+")")
+		note := "in child " + s.Execution + " (" + s.Pipeline + ")"
+		if s.Run.BudgetChange != nil {
+			note += ": " + s.Run.Input
+		}
+		fmt.Fprintf(w, "%s\t  %s\t%s\t%s\t%s\n", s.Run.ID, s.Run.NodeID, s.Run.Type, s.Run.Status, note)
 	}
 	return w.Flush()
+}
+
+func printUsage(out io.Writer, e *engine.Execution) {
+	u := e.Usage
+	if u == nil {
+		return
+	}
+	tokens, cost := "unknown", "unknown"
+	ai := u.Calls - u.LocalCalls
+	if u.TokenCalls > 0 {
+		tokens = fmt.Sprintf("%d (%d/%d AI calls)", u.TotalTokens, u.TokenCalls, ai)
+	}
+	if u.EstimatedCostUSD != nil {
+		cost = fmt.Sprintf("$%g (%d/%d AI calls)", *u.EstimatedCostUSD, u.PricedCalls, ai)
+	}
+	fmt.Fprintf(out, "Usage:     %d calls (%d local); tokens: %s; estimated cost: %s\n", u.Calls, u.LocalCalls, tokens, cost)
+	if e.Budget != nil {
+		b := e.Budget.Limits
+		var limits []string
+		if b.MaxCalls > 0 {
+			limits = append(limits, fmt.Sprintf("%d calls", b.MaxCalls))
+		}
+		if b.MaxTokens > 0 {
+			limits = append(limits, fmt.Sprintf("%d tokens", b.MaxTokens))
+		}
+		if b.MaxCostUSD > 0 {
+			limits = append(limits, fmt.Sprintf("$%g", b.MaxCostUSD))
+		}
+		if b.MaxRuntime != "" {
+			limits = append(limits, b.MaxRuntime)
+		}
+		fmt.Fprintf(out, "Budget:    %s; on exceeded: %s\n", strings.Join(limits, ", "), b.OnExceeded)
+	}
 }
 
 // pickWaitingRun returns the explicit run ID, or the only matching wait among

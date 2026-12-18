@@ -50,6 +50,29 @@ func TestCallOverridesDoNotMutateCLI(t *testing.T) {
 	}
 }
 
+func TestMeteredBudgetRejectsUnaccountedCalls(t *testing.T) {
+	cfg := &config.Config{
+		Runtimes: map[string]config.RuntimeConfig{
+			"api":     {Type: "openai", Model: "m", MaxTokensPerCall: 100},
+			"unknown": {Type: "codex"},
+		},
+		Pricing: map[string]config.ModelPrice{"m": {Input: 1, Output: 2}},
+	}
+	for _, settings := range []string{
+		"runtime: api\n    retry: {attempts: [{runtime: unknown}]}",
+		"runtime: api\n    model: no-price",
+		"runtime: unknown",
+	} {
+		p, err := pipeline.Parse([]byte("name: checks\nbudget: {max_cost_usd: 1}\nagents:\n  - id: work\n    " + settings + "\n"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := ValidatePipeline(cfg, p); err == nil || !strings.Contains(err.Error(), "budget") {
+			t.Fatalf("expected a budget validation error for %s: %v", settings, err)
+		}
+	}
+}
+
 func TestValidateFallbackRuntimeCompatibility(t *testing.T) {
 	cfg := &config.Config{Runtimes: map[string]config.RuntimeConfig{
 		"codex": {Type: "codex"}, "claude": {Type: "claude"},

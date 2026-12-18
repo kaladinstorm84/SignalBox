@@ -53,6 +53,14 @@ type pythonPipeline struct {
 // Python snapshots the supported execution semantics. Unsupported features
 // are errors rather than omissions from the generated program.
 func Python(p *pipeline.Pipeline, cfg *config.Config) ([]byte, error) {
+	if p.Budget.WithDefaults(cfg.Budget).Limited() || len(p.Notifications) != 0 {
+		return nil, fmt.Errorf("Python export does not support execution budgets or notifications")
+	}
+	for _, rule := range cfg.Notifications {
+		if rule.Pipeline == "" || rule.Pipeline == p.Name {
+			return nil, fmt.Errorf("Python export does not support project notifications for this pipeline")
+		}
+	}
 	if p.Input != nil || p.Files != nil {
 		return nil, fmt.Errorf("Python export does not support input schemas or uploaded files")
 	}

@@ -18,6 +18,11 @@ execution_retention: 1000
 # Maximum number of runtime calls running at once; additional calls queue.
 max_concurrent_calls: 4
 
+# Optional execution-wide limits and desktop alerts (disabled by default).
+# budget: {max_calls: 60, max_runtime: 30m, on_exceeded: approval}
+# notifications:
+#   - {event: waiting_approval, channel: desktop}
+
 server:
   host: 127.0.0.1
   port: 8484

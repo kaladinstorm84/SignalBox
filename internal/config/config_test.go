@@ -6,6 +6,21 @@ import (
 	"testing"
 )
 
+func TestOperationalControlValidation(t *testing.T) {
+	for _, invalid := range []string{
+		"budget: {max_calls: 0}", "budget: {max_calls: 1.5}", "budget: {max_tokens: -3}",
+		"budget: {max_runtime: -2s}", "budget: {max_cost_usd: .nan}", "budget: {max_call: 1}",
+		"budget: {on_exceeded: ignore}", "pricing: {m: {input_per_million: 1}}",
+		"notifications: [{event: unrecognised, channel: desktop}]",
+		"notifications: [{event: execution_failed, channel: webhook, destination: missing}]",
+		"notification_destinations: {mail: {channel: email, smtp_addr: localhost:587, from: invalid}}",
+	} {
+		if _, err := Parse([]byte("runtimes: {demo: {type: mock}}\n"+invalid), "."); err == nil {
+			t.Errorf("accepted invalid configuration %s", invalid)
+		}
+	}
+}
+
 func TestRuntimeCallOptions(t *testing.T) {
 	for _, kind := range []string{"openai", "codex", "claude", "cli"} {
 		settings := "model: test-model\n    reasoning_effort: high\n    speed: fast\n"

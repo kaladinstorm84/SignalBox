@@ -253,6 +253,11 @@
   .execution-diagram { margin: 12px 0 18px; }
   .execution-diagram .diagram-card { max-height: 520px; overflow: auto; box-shadow: none; }
   details summary { cursor: pointer; color: var(--muted); font-size: 12.5px; margin-top: 8px; }
+  tr.has-prompt td { border-bottom: none; padding-bottom: 0; }
+  tr.node-prompt-row td { padding-top: 0; }
+  .node-prompt summary { margin-top: 4px; }
+  .node-prompt pre.out { max-height: 420px; }
+  .node-prompt-label { color: var(--muted); font: 600 11px var(--sign); text-transform: uppercase; letter-spacing: 1px; margin-top: 10px; }
   .approve-box { margin-top: 12px; padding: 12px; border-radius: 6px; background: rgba(240,180,50,.06);
                  border: 1px solid rgba(240,180,50,.35); }
   .approve-actions { display: flex; gap: 8px; margin-top: 10px; align-items: center; flex-wrap: wrap; }
@@ -329,6 +334,13 @@
   .dashboard-report td, .dashboard-report th { white-space: nowrap; }
   .dashboard-report td:first-child { white-space: normal; overflow-wrap: anywhere; }
   .dashboard-report caption { text-align: left; color: var(--muted); margin-bottom: 10px; }
+  .usage-card { overflow-x: auto; }
+  .usage-card h3 { margin-top: 0; }
+  .usage-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(200px,100%),1fr)); gap: 16px; margin: 12px 0; }
+  .usage-grid strong { display: block; font: 600 20px/1.5 var(--sign); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .usage-grid progress { accent-color: var(--accent); display: block; width: 100%; }
+  .usage-card details { margin-top: 12px; }
+  .usage-card td { font-variant-numeric: tabular-nums; }
   .card, .runcard { min-width: 0; }
   .card:has(table) { overflow-x: auto; }
   @media (max-width: 900px) {
@@ -534,6 +546,62 @@ function stopPolling() {
   if (dashboardActiveTimer) { clearInterval(dashboardActiveTimer); dashboardActiveTimer = null; }
 }
 
+// Desktop permission is requested only from a deliberate click. The server
+// leases each notification to one tab, independent of the current page.
+const desktopKey = 'signalbox.desktop.enabled';
+let desktopBusy = false;
+function desktopEnabled() {
+  return 'Notification' in window && Notification.permission === 'granted' && localStorage.getItem(desktopKey) === 'yes';
+}
+function desktopLabel() {
+  return desktopEnabled() ? 'Disable desktop alerts' : 'Enable desktop alerts';
+}
+async function toggleDesktop(button) {
+  if (!('Notification' in window)) return toast('Desktop alerts need a supported browser on localhost or HTTPS.');
+  try {
+    if (desktopEnabled()) localStorage.removeItem(desktopKey);
+    else {
+      if (await Notification.requestPermission() !== 'granted') return toast('Allow notifications for this site in your browser settings.');
+      localStorage.setItem(desktopKey, 'yes');
+      pollDesktop();
+    }
+    button.textContent = desktopLabel();
+  } catch (err) { toast('Unable to change desktop alerts: ' + err.message); }
+}
+async function pollDesktop() {
+  if (desktopBusy || !desktopEnabled()) return;
+  desktopBusy = true;
+  try {
+    const d = await api('/notifications/desktop', {method: 'POST'});
+    if (!d) return;
+    const delivered = await new Promise(resolve => {
+      const timeout = setTimeout(() => resolve(false), 10000);
+      try {
+        const notice = new Notification('SignalBox: ' + d.event.replace(/_/g, ' '), {
+          body: [d.pipeline, d.node_id, d.execution].filter(Boolean).join(' · '), tag: d.id,
+        });
+        notice.onclick = () => {
+          window.focus();
+          location.hash = '#/exec/' + encodeURIComponent(d.execution);
+          notice.close();
+        };
+        notice.onshow = () => { clearTimeout(timeout); resolve(true); };
+        notice.onerror = () => { clearTimeout(timeout); resolve(false); };
+      } catch (err) {
+        clearTimeout(timeout);
+        toast('Desktop alert failed: ' + err.message);
+        resolve(false);
+      }
+    });
+    await api('/notifications/desktop/' + encodeURIComponent(d.id), {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({attempt: d.attempts, delivered}),
+    });
+  } catch (err) { console.warn('SignalBox desktop alert:', err.message); }
+  finally { desktopBusy = false; }
+}
+setInterval(pollDesktop, 3000);
+
 // --- routing ---
 function route() {
   stopPolling();
@@ -577,6 +645,42 @@ function dashboardDuration(ms) {
   return `${(ms / 3600000).toFixed(1)} h`;
 }
 function dashboardPercent(value) { return value == null ? 'No data' : `${value.toFixed(1)}%`; }
+function usd(cost) {
+  if (cost == null) return 'Unknown';
+  return cost.toLocaleString('en-US', {style:'currency', currency:'USD', maximumFractionDigits:9});
+}
+function measured(u, cost = false) {
+  const expected = u.calls - u.local_calls;
+  const known = cost ? u.priced_calls : u.token_calls;
+  if (!expected) return '—';
+  if (!known) return 'Unknown';
+  const value = cost ? usd(u.estimated_cost_usd) : (u.total_tokens || 0).toLocaleString();
+  return known === expected ? value : `${value} (${known}/${expected} calls)`;
+}
+function usageTable(label, rows, name) {
+  if (!rows.length) return '';
+  return `<details data-key="usage:${esc(label)}"><summary>${esc(label)}</summary>
+    <table><thead><tr><th>Source</th><th>Calls</th><th>Tokens</th><th>Estimated USD</th></tr></thead>
+    <tbody>${rows.map(row => `<tr><td>${esc(name(row))}</td><td>${row.calls}</td><td>${measured(row)}</td><td>${measured(row, true)}</td></tr>`).join('')}</tbody></table></details>`;
+}
+function usageReport(a) {
+  const u = a.roots.usage, report = a.usage;
+  if (!u || !report) return '';
+  return `<section class="card usage-card"><h3>Runtime usage &amp; estimated cost</h3>
+    <div class="usage-grid">
+      <div>Calls<strong>${u.calls.toLocaleString()}</strong><span class="muted">${u.local_calls} local</span></div>
+      <div>Tokens<strong>${measured(u)}</strong><span class="muted">${u.token_calls} calls reported usage</span></div>
+      <div>Estimated spend<strong>${measured(u,true)}</strong><span class="muted">${u.priced_calls} calls priced</span></div>
+      <div>Per successful run<strong>${a.roots.statuses.completed ? usd(a.roots.estimated_usd_per_success) : '—'}</strong></div>
+    </div>
+    <p class="muted">Includes linked work once per top-level run. Estimates use configured prices, not provider bills. Partial totals show coverage. Per success divides fully priced spend by completed runs.</p>
+    ${usageTable('By pipeline', a.pipelines.map(p => ({...p.usage, name:p.pipeline})), r => r.name)}
+    ${usageTable('Highest-cost agents', report.agents.slice(0, 8), r => `${r.pipeline} / ${r.agent}`)}
+    ${usageTable('Runtimes and models', report.models, r => [r.runtime, r.model].filter(Boolean).join(' / '))}
+    ${usageTable('Retries and revisions', [{...report.retries,name:'Retries'}, {...report.revisions,name:'Revisions and repairs'}], r => r.name)}
+    ${usageTable('Daily consumption (UTC)', a.daily.map(d => ({...d.usage, name:d.date})), r => r.name)}
+  </section>`;
+}
 function dashboardReport(a) {
   const m = a.roots;
   const timings = [
@@ -611,6 +715,7 @@ function dashboardReport(a) {
     <p class="muted">Elapsed is wall time for timed terminal runs, including waits. Human wait sums approval, manual edit and retry decisions.
       Agent time sums finished calls, including failed attempts. Each series uses runs with recorded timings; parallel work can overlap.
       Median is the midpoint; p95 is the 95th percentile.</p>
+    ${usageReport(a)}
     <div class="dashboard-board">
       <section class="card"><h3>Terminal outcomes</h3>${outcomes.map(([status, label]) => {
         const n = m.statuses[status] || 0;
@@ -667,7 +772,10 @@ async function showDashboard() {
   setNav('dashboard');
   const expectedHash = location.hash;
   $main.innerHTML = `<div class="topline"><div><h2>Dashboard</h2><div class="page-sub">In-progress pipelines refresh every 2 seconds; other dashboard data refreshes every minute.</div></div>
-    <button id="dashboard-new" onclick="location.hash='#/new'">New run</button></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap">
+      <button class="secondary" onclick="toggleDesktop(this)" title="Deliver configured desktop events while a SignalBox tab is open">${desktopLabel()}</button>
+      <button id="dashboard-new" onclick="location.hash='#/new'">New run</button>
+    </div></div>
     <div class="dashboard-tabs" role="tablist" aria-label="Dashboard views">
       <button type="button" id="dashboard-tab-report" role="tab" aria-controls="dashboard-content">Outcomes &amp; performance</button>
       <button type="button" id="dashboard-tab-live" role="tab" aria-controls="dashboard-content">Live activity &amp; retained history</button>
@@ -914,6 +1022,36 @@ async function showExecutions() {
 }
 
 // --- execution detail ---
+function runtimeElapsed(b) {
+  return dashboardDuration(b.active_ms + (b.running_since ? Math.max(0, Date.now() - Date.parse(b.running_since)) : 0));
+}
+function renderUsage(x) {
+  const u = x.usage, b = x.budget, limits = b?.limits || {};
+  if (!u) return '';
+  const metric = (label, value, used, max) => `<div>${label}<strong>${value}${max ? ` / ${esc(max)}` : ''}</strong>
+    ${max && used != null ? `<progress aria-label="${label}" value="${used}" max="${max}"></progress>` : ''}</div>`;
+  return `<section class="card usage-card"><h3>${b ? 'Execution budget' : 'Runtime usage'}</h3>
+    <div class="usage-grid">
+      ${metric('Runtime calls', u.calls, u.calls, limits.max_calls)}
+      ${metric('Tokens', measured(u), u.token_calls ? u.total_tokens || 0 : null, limits.max_tokens)}
+      ${metric('Estimated USD', measured(u,true), u.estimated_cost_usd, limits.max_cost_usd)}
+      ${limits.max_runtime ? `<div>Active time<strong><span id="active-runtime">${runtimeElapsed(b)}</span> / ${esc(limits.max_runtime)}</strong></div>` : ''}
+    </div>
+    ${b?.reserved_tokens ? `<p>Reserved for active calls: ${b.reserved_tokens} tokens${b.reserved_usd ? ` · ${usd(b.reserved_usd)}` : ''}.</p>` : ''}
+    <div class="muted">Includes linked work, not reused runs. ${u.local_calls} local calls.
+      Estimates are not provider bills.${b ? ` Limit action: ${limits.on_exceeded === 'approval' ? 'request approval' : 'fail'}.` : ''}</div>
+  </section>`;
+}
+function deliveryHistory(x) {
+  if (!x.deliveries?.length) return '';
+  return `<section class="card usage-card"><h3>Notification history</h3>
+    <table><thead><tr><th>Created</th><th>Event</th><th>Destination</th><th>Status</th><th>Attempts</th></tr></thead>
+    <tbody>${x.deliveries.map(d => `<tr><td>${esc(fmtTime(d.created_at))}</td><td>${esc(d.event.replace(/_/g, ' '))}</td>
+      <td>${esc([d.channel,d.destination].filter(Boolean).join(' / '))}</td><td>${esc(d.status)}${d.error ? ` · ${esc(d.error)}` : ''}</td>
+      <td>${d.attempts}</td></tr>`).join('')}</tbody></table>
+    ${x.deliveries.some(d => d.channel === 'desktop' && d.status === 'pending') && !desktopEnabled()
+      ? '<p class="muted">Enable desktop alerts on the <a href="#/dashboard">dashboard</a> to receive queued alerts.</p>' : ''}</section>`;
+}
 async function showExecution(id) {
   setNav('executions');
   lastRendered = '';
@@ -923,9 +1061,13 @@ async function showExecution(id) {
     try { x = await api('/executions/' + encodeURIComponent(id)); }
     catch (e) { $main.innerHTML = `<div class="err-banner">${esc(e.message)}</div>`; stopPolling(); lastRendered = ''; return; }
 
+    const settled = isTerminal(x.status) && !(x.deliveries || []).some(d =>
+      ['pending', 'delivering'].includes(d.status) && (d.channel !== 'desktop' || desktopEnabled()));
     const snapshot = JSON.stringify(x);
     if (snapshot === lastRendered && $main.querySelector('[data-exec]')) {
-      if (isTerminal(x.status)) stopPolling();
+      const active = document.getElementById('active-runtime');
+      if (active) active.textContent = runtimeElapsed(x.budget);
+      if (settled) stopPolling();
       return;
     }
     lastRendered = snapshot;
@@ -960,6 +1102,7 @@ async function showExecution(id) {
       ${x.parent ? `<div class="link-banner">Part of <a class="mono" href="#/exec/${encodeURIComponent(x.parent.execution)}">${esc(x.parent.execution)}</a> · pipeline node <b>${esc(x.parent.node_id)}</b>${x.section ? ` · section <b>${esc(x.section.from || 'entry')}</b> → <b>${esc(x.section.until || 'end')}</b>` : ''}<div class="muted">Restart or rerun the parent execution from that node to run this pipeline again.</div></div>` : ''}
       ${diagram ? `<div class="execution-diagram">${diagram}</div>` : ''}
       ${x.error ? `<div class="err-banner">${esc(x.error)}</div>` : ''}
+      ${renderUsage(x)}
       ${decisions.join('')}
       ${renderSurfaced(x)}
       ${renderRecovery(x)}
@@ -969,7 +1112,8 @@ async function showExecution(id) {
       ${runs.length || !decisions.length ? '<h2 style="font-size:16px;margin:20px 0 10px">Agent runs</h2>' : ''}
       ${runs.join('') || (decisions.length ? '' : '<div class="muted">No runs yet.</div>')}
       ${renderChunks(x, !!pipelineDefinition && pipelineDefinition.nodes.some(n => n.chunks && n.chunks.enabled))}
-      ${finals ? `<div class="results-head"><h2 style="font-size:16px;margin:0">Results</h2>${copyAll}</div>${finals}` : ''}`;
+      ${finals ? `<div class="results-head"><h2 style="font-size:16px;margin:0">Results</h2>${copyAll}</div>${finals}` : ''}
+      ${deliveryHistory(x)}`;
     restoreViewState(state);
     const activeRun = (x.runs || []).slice().reverse().find(run =>
       ['pending', 'running', 'waiting_inputs', 'waiting_approval', 'waiting_manual_edit', 'waiting_retry'].includes(run.status));
@@ -982,7 +1126,7 @@ async function showExecution(id) {
       diagramViewport.scrollLeft += nodeRect.left - viewportRect.left - (diagramViewport.clientWidth - nodeRect.width) / 2;
       diagramViewport.scrollTop += nodeRect.top - viewportRect.top - (diagramViewport.clientHeight - nodeRect.height) / 2;
     }
-    if (isTerminal(x.status)) stopPolling();
+    if (settled) stopPolling();
   };
   await render();
   pollTimer = setInterval(render, 2000);
@@ -1009,7 +1153,7 @@ function renderRun(x, r) {
   // Any top-level run of a finished execution can be a restart point; stage
   // runs restart through their orchestrator's stage. Child executions are
   // restarted through their parent.
-  const restartable = !x.parent && isTerminal(x.status) && !r.orch_run_id && !r.reused_from && !interrupted;
+  const restartable = !r.budget_change && !x.parent && isTerminal(x.status) && !r.orch_run_id && !r.reused_from && !interrupted;
   const stages = (r.stages || []).map(s => `
     <div class="stage">
       <div class="runhead"><span class="nodeid">stage: ${esc(s.stage_id)}</span>${pill(s.status)}
@@ -1054,7 +1198,7 @@ function renderRun(x, r) {
         <button class="secondary" onclick="restartInterruptedRun('${esc(x.id)}','${esc(r.id)}', this)">Retry from here</button>
         <span class="muted">${r.session ? 'Starts a new execution that resumes this session; completed turns and chunks are kept.' : 'Starts a new execution from this call using its saved input; completed work elsewhere is reused.'}</span>
       </div>` : ''}
-    ${r.input ? `<details data-key="${esc(r.id)}:input" ${waiting && r.type === 'approval' ? 'open' : ''}><summary>input</summary><pre class="out">${esc(r.input)}</pre></details>` : ''}
+    ${r.input ? `<details data-key="${esc(r.id)}:input" ${waiting && (r.type === 'approval' || r.budget_change) ? 'open' : ''}><summary>${r.budget_change ? 'budget proposal' : 'input'}</summary><pre class="out">${esc(r.input)}</pre></details>` : ''}
     ${r.context ? renderContext(r) : ''}
     ${r.session ? renderSession(r) : ''}
     ${stages}
@@ -1067,12 +1211,12 @@ function renderRun(x, r) {
     ${r.approved_by ? `<div class="muted" style="margin-top:8px">${r.type === 'save_to_memory' ? (r.decision === 'reject' ? 'Not saved to memory' : 'Saved to memory') : (r.status === 'rejected' ? 'Rejected' : 'Approved')} by ${esc(r.approved_by)}${r.comment ? ': ' + esc(r.comment) : ''}</div>` : ''}
     ${waiting ? `
       <div class="approve-box">
-        <span class="held"><i class="aspect"></i><b>${r.type === 'save_to_memory' ? 'Save to pipeline memory?' : 'Human approval required'}</b></span>
+        <span class="held"><i class="aspect"></i><b>${r.budget_change ? 'Budget increase requested' : r.type === 'save_to_memory' ? 'Save to pipeline memory?' : 'Human approval required'}</b></span>
         ${r.type === 'save_to_memory' ? `<label for="memory-content-${esc(r.id)}">Review and edit the complete Markdown memory</label><textarea id="memory-content-${esc(r.id)}" data-draft="memory:${esc(r.id)}" data-initial="${esc(r.input)}" rows="16" style="margin-top:8px;min-height:240px;font-family:ui-monospace,monospace"></textarea>` : ''}
         <textarea id="comment-${esc(r.id)}" data-draft="${esc(r.id)}" rows="3" placeholder="Optional comment (included with approve or reject)" style="margin-top:8px;min-height:72px"></textarea>
         <div class="approve-actions">
-          <button class="approve" onclick="decide('${esc(x.id)}','${esc(r.id)}',true,'${esc(r.type)}')">Approve</button>
-          <button class="danger" onclick="decide('${esc(x.id)}','${esc(r.id)}',false,'${esc(r.type)}')">Reject</button>
+          <button class="approve" onclick="decide('${esc(x.id)}','${esc(r.id)}',true,'${esc(r.type)}')">${r.budget_change ? 'Increase budget' : 'Approve'}</button>
+          <button class="danger" onclick="decide('${esc(x.id)}','${esc(r.id)}',false,'${esc(r.type)}')">${r.budget_change ? 'Reject and stop' : 'Reject'}</button>
         </div>
       </div>` : ''}
     ${manualEdit ? `
@@ -1152,8 +1296,12 @@ function renderCallAttempts(r) {
   const attempts = r.call_attempts || [];
   if (!attempts.length) return '';
   return `<details data-key="${esc(r.id)}:calls"><summary>Runtime calls (${attempts.length})</summary>
-    ${attempts.map((a, i) => `<div class="stage"><div class="mono">${i + 1}. ${esc(a.agent)} · ${esc(a.runtime)} · ${a.retry ? `retry ${a.retry}` : 'initial call'}</div>
+    ${attempts.map((a, i) => `<div class="stage"><div class="mono">${i + 1}. ${esc(a.agent)} · ${esc(a.runtime)} · ${a.retry ? `retry ${a.retry}` : a.is_retry ? 'manual retry' : 'initial call'}${a.revision ? ' · revision or repair' : ''}</div>
       <div class="muted">${integrationsLabel(a.model, [], null, a.reasoning_effort, a.speed)}</div>
+      ${a.finished_at && a.duration_ms != null ? `<div>${dashboardDuration(a.duration_ms)} · ${a.local ? 'Local call' : a.usage
+        ? `${a.usage.input_tokens} input${a.usage.cached_tokens != null ? ` (${a.usage.cached_tokens} cached)` : ''} + ${a.usage.output_tokens} output = ${a.usage.total_tokens} tokens · estimated USD: ${usd(a.estimated_cost_usd)}`
+        : 'Token usage and cost unknown'}</div>` : ''}
+      ${a.pricing ? `<div class="muted">${esc(a.pricing.source)} · estimate v${a.pricing.version}</div>` : ''}
       ${a.error ? `<pre class="out">${esc(a.error)}</pre>` : `<span class="muted">${a.finished_at ? 'Completed' : 'In progress'}</span>`}</div>`).join('')}</details>`;
 }
 
@@ -1198,6 +1346,24 @@ function filesSpecLabel(f) {
 function nodeFilesLabel(n) {
   if (!n.files || n.files === 'none') return '';
   return n.files === 'inline' ? `files inline${n.files_budget ? ` (≤${n.files_budget} chars)` : ''}` : n.files === 'path' ? 'files by path' : 'files inherited';
+}
+
+// nodePrompts lists a node's authored prompts in the order they run:
+// orchestrator stage syntheses first, then the node's own prompt.
+function nodePrompts(n) {
+  const prompts = (n.stages || []).filter(s => s.prompt).map(s => ({label: `stage ${s.id}`, text: s.prompt}));
+  if (n.prompt) prompts.push({label: n.type === 'orchestrator' ? 'final synthesis' : '', text: n.prompt});
+  return prompts;
+}
+
+// nodePromptRow renders a collapsed, full-width prompt panel beneath a node's table row.
+function nodePromptRow(n) {
+  const prompts = nodePrompts(n);
+  if (!prompts.length) return '';
+  return `<tr class="node-prompt-row"><td colspan="4"><details class="node-prompt" aria-label="Prompt for ${esc(n.id)}">
+    <summary>${prompts.length === 1 ? 'prompt' : `prompts (${prompts.length})`}</summary>
+    ${prompts.map(p => `${p.label ? `<div class="node-prompt-label">${esc(p.label)}</div>` : ''}<pre class="out">${esc(p.text)}</pre>`).join('')}
+  </details></td></tr>`;
 }
 
 // renderFiles lists the files attached to an execution with download links.
@@ -2706,7 +2872,7 @@ async function showPipelines(selected) {
         <div style="margin-top:10px">${flowDiagram(p)}</div>
         <table style="margin-top:10px"><thead><tr><th>Agent</th><th>Type</th><th>Runtime</th><th>Hands off to</th></tr></thead>
         <tbody>${p.nodes.map(n => `
-          <tr>
+          <tr${nodePrompts(n).length ? ' class="has-prompt"' : ''}>
             <td><b>${esc(n.id)}</b>${n.id === p.entry ? ' <span class="muted">(entry)</span>' : ''}
             ${n.description ? `<div class="muted">${esc(n.description)}</div>` : ''}
             ${n.reasoning_effort || n.speed ? `<div class="muted">${integrationsLabel('', [], null, n.reasoning_effort, n.speed)}</div>` : ''}
@@ -2716,7 +2882,7 @@ async function showPipelines(selected) {
             <td class="mono">${n.type === 'openspec' ? `${esc(n.openspec?.command || 'openspec')}<div class="muted">${esc((n.openspec?.args || []).map(arg => JSON.stringify(arg)).join(' '))}</div>` : n.type === 'code' ? `${esc(n.language)}<div class="muted">${esc(n.code_source)}</div>` : n.type === 'session' ? `<div class="muted">${(n.participants || []).map(esc).join(', ')}</div><div class="muted">${n.max_rounds} rounds · ${esc(n.consensus ? n.consensus.method : '')}${n.chunks && n.chunks.enabled ? ' · chunks' : ''}</div>` : n.type === 'pipeline' ? `→ ${esc(n.pipeline)}${n.from || n.until ? `<div class="muted">${esc(n.from || 'entry')} … ${esc(n.until || 'end')}</div>` : ''}${n.params && Object.keys(n.params).length ? `<div class="muted">params: ${Object.keys(n.params).sort().map(esc).join(', ')}</div>` : ''}` : esc(n.runtime || '—')}${contextLabel(n.context) ? `<div class="muted">${esc(contextLabel(n.context))}</div>` : ''}${integrationsLabel(n.model, n.mcp) ? `<div class="muted">${integrationsLabel(n.model, n.mcp)}</div>` : ''}${n.knowledge_bases && n.knowledge_bases.length ? `<div class="muted">Knowledge: ${n.knowledge_bases.map(esc).join(', ')}</div>` : ''}${n.output ? `<div class="muted">${esc(outputLabel(n.output))}</div>` : ''}${nodeFilesLabel(n) ? `<div class="muted">${esc(nodeFilesLabel(n))}</div>` : ''}</td>
             <td>${n.stages ? n.stages.map(s => `<div class="muted">stage <b>${esc(s.id)}</b> → ${s.agents.map(esc).join(', ')}</div>`).join('') : ''}
                 ${(n.handoff || []).map(route => typeof route === 'string' ? esc(route) : `${esc(route.to)}${route.condition ? ` (${esc(route.condition)})` : ''}`).join(', ') || (n.stages ? '' : '<span class="muted">terminates</span>')}</td>
-          </tr>`).join('')}</tbody></table>
+          </tr>${nodePromptRow(n)}`).join('')}</tbody></table>
       </div>`).join('')}`;
   document.getElementById('pipeline-search')?.addEventListener('input', event => {
     const query = event.target.value.trim().toLowerCase();

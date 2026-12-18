@@ -33,38 +33,62 @@ func (eng *Engine) invokeAgent(le *liveExec, run *NodeRun, agent *pipeline.Node,
 	if err != nil {
 		return "", err
 	}
-	eng.mu.Lock()
-	index := len(run.CallAttempts)
-	run.CallAttempts = append(run.CallAttempts, CallAttempt{
-		Agent: agent.ID, Retry: retry, Runtime: name, Model: req.Model,
-		ReasoningEffort: req.ReasoningEffort, Speed: req.Speed, StartedAt: time.Now().UTC(),
-	})
-	eng.persistLocked(le)
-	eng.mu.Unlock()
 	var target *StageRun
 	if len(stageTarget) > 0 {
 		target = stageTarget[0]
 	}
-	onOutput, flush := eng.streamOutputLogger(le, run, target, index+1)
-	var out string
-	if streaming, ok := rt.(runtime.StreamingRuntime); ok {
-		out, err = streaming.InvokeStream(le.ctx, req, onOutput)
-	} else {
-		out, err = rt.Invoke(le.ctx, req)
-		if err == nil && onOutput != nil {
-			onOutput(out)
-		}
+	return eng.invokeRuntime(le, run, rt, name, agent.ID, retry, req, false, target)
+}
+
+func (eng *Engine) invokeRuntime(le *liveExec, run *NodeRun, rt runtime.Runtime, name, agent string, retry int, req runtime.Request, local bool, target *StageRun) (string, error) {
+	eng.mu.Lock()
+	call := CallAttempt{
+		Agent: agent, Retry: retry, Runtime: name, Model: req.Model, Local: local,
+		ReasoningEffort: req.ReasoningEffort, Speed: req.Speed, StartedAt: time.Now().UTC(),
+		IsRetry:  le.retriedChild || run.retrying,
+		Revision: le.revisedChild || le.reworks[run.ID] != nil || len(run.SchemaAttempts) > 0,
 	}
-	if flush != nil {
+	reserved, err := eng.reserveLocked(le, &call)
+	if err != nil {
+		eng.mu.Unlock()
+		return "", err
+	}
+	run.retrying = false
+	index := len(run.CallAttempts)
+	run.CallAttempts = append(run.CallAttempts, call)
+	eng.persistUsageLocked(le)
+	if eng.persistError != nil {
+		err := eng.persistError
+		eng.mu.Unlock()
+		return "", err
+	}
+	eng.mu.Unlock()
+	var usage *runtime.TokenUsage
+	req.AgentID = agent
+	req.OnUsage = func(u runtime.TokenUsage) { usage = &u }
+	var out string
+	if local {
+		out, err = rt.Invoke(le.ctx, req)
+	} else {
+		onOutput, flush := eng.streamOutputLogger(le, run, target, index+1)
+		if streaming, ok := rt.(runtime.StreamingRuntime); ok {
+			out, err = streaming.InvokeStream(le.ctx, req, onOutput)
+		} else {
+			out, err = rt.Invoke(le.ctx, req)
+			if err == nil {
+				onOutput(out)
+			}
+		}
 		flush()
 	}
 	eng.mu.Lock()
-	now := time.Now().UTC()
-	run.CallAttempts[index].FinishedAt = &now
+	attempt := &run.CallAttempts[index]
+	attempt.Usage = usage
 	if err != nil {
-		run.CallAttempts[index].Error = err.Error()
+		attempt.Error = err.Error()
 	}
-	eng.persistLocked(le)
+	eng.settleLocked(le, attempt, reserved)
+	eng.persistUsageLocked(le)
 	eng.mu.Unlock()
 	return out, err
 }

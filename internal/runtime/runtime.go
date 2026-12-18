@@ -15,6 +15,9 @@ import (
 
 // Request is a single agent invocation.
 type Request struct {
+	// OnUsage receives the latest cumulative report before Invoke returns.
+	OnUsage func(TokenUsage) `json:"-"`
+	AgentID string
 	// SystemPrompt is the agent's prompt from the pipeline YAML.
 	SystemPrompt string
 	// Input is the handoff payload (initial input or upstream output).
@@ -182,7 +185,10 @@ func (r *Registry) Resolve(name string, req Request) (Runtime, Request, error) {
 	case *openAI:
 		options = typed.options
 	case *Mock:
-		options.Type = "mock"
+		options = typed.options
+		if options.Type == "" {
+			options.Type = "mock"
+		}
 	default:
 		return nil, req, fmt.Errorf("runtime %q does not expose call settings", name)
 	}
@@ -222,7 +228,7 @@ func build(name string, rc config.RuntimeConfig) (Runtime, error) {
 	case "codex", "claude", "copilot", "cli":
 		return newCLI(name, rc)
 	case "mock":
-		return &Mock{RuntimeName: name}, nil
+		return &Mock{RuntimeName: name, options: rc}, nil
 	default:
 		return nil, fmt.Errorf("unknown type %q", rc.Type)
 	}

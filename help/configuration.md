@@ -60,6 +60,10 @@ are invalid. Restart the server after changing the cap. Lowering it does not
 interrupt existing calls; new calls wait until usage drops below the cap.
 Different state directories have independent limits.
 
+For limits across a complete execution tree, see
+[execution budgets, pricing and event notifications](operational-control.md).
+The default is no execution-wide limits and no external notifications.
+
 The execution list API is paginated with `page` (1-based) and `page_size`
 (10–100, in increments of 10); the web UI defaults to 20 rows per page and
 remembers the selected size in that browser.

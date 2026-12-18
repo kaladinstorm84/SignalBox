@@ -63,6 +63,9 @@ agents:
 	if fmt.Sprint(sequence) != "[first backup first backup]" {
 		t.Fatalf("sequence = %v", sequence)
 	}
+	if u := execution.Usage; u == nil || u.Calls != 4 || u.Retries.Calls != 2 || u.Revisions.Calls != 2 {
+		t.Fatalf("expected two failures, two retries and two calls on the repair: %+v", u)
+	}
 	run := execution.Runs[0]
 	if len(run.SchemaAttempts) != 2 || len(run.CallAttempts) != 4 || run.Retries != 2 {
 		t.Fatalf("run = %+v", run)

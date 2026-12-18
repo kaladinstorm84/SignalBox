@@ -31,7 +31,6 @@ var appServerOptOut = []string{
 	"item/commandExecution/outputDelta",
 	"item/fileChange/outputDelta",
 	"command/exec/outputDelta",
-	"thread/tokenUsage/updated",
 	"account/rateLimits/updated",
 }
 
@@ -76,6 +75,7 @@ type appServerCall struct {
 	readErr  <-chan error
 	nextID   int
 	onOutput func(string)
+	onUsage  func(TokenUsage)
 
 	threadID string
 	turnID   string
@@ -90,7 +90,7 @@ type appServerCall struct {
 // invokeAppServer runs the prompt as one turn of `codex app-server` over
 // stdio. Agent text streams as it is generated; tool activity is logged as
 // markers; reasoning is never requested or logged.
-func (c *cliRuntime) invokeAppServer(ctx context.Context, prompt string, args, env []string, timeout time.Duration, onOutput func(string)) (string, error) {
+func (c *cliRuntime) invokeAppServer(ctx context.Context, prompt string, args, env []string, timeout time.Duration, onOutput func(string), onUsage func(TokenUsage)) (string, error) {
 	if onOutput == nil {
 		onOutput = func(string) {}
 	}
@@ -150,7 +150,7 @@ func (c *cliRuntime) invokeAppServer(ctx context.Context, prompt string, args, e
 		}
 	}()
 
-	call := &appServerCall{stdin: stdin, messages: messages, readErr: readErr, onOutput: onOutput, streamed: map[string]bool{}}
+	call := &appServerCall{stdin: stdin, messages: messages, readErr: readErr, onOutput: onOutput, onUsage: onUsage, streamed: map[string]bool{}}
 	fail := func(err error) (string, error) {
 		if ctx.Err() != nil {
 			call.interrupt()
@@ -353,7 +353,15 @@ func (c *appServerCall) answer(msg rpcMessage) error {
 // threads (for example sub-agents) are ignored.
 func (c *appServerCall) notify(msg rpcMessage) {
 	var event struct {
-		ThreadID  string          `json:"threadId"`
+		ThreadID string `json:"threadId"`
+		Usage    struct {
+			Total struct {
+				Input  *int64 `json:"inputTokens"`
+				Output *int64 `json:"outputTokens"`
+				Cached *int64 `json:"cachedInputTokens"`
+				Total  *int64 `json:"totalTokens"`
+			} `json:"total"`
+		} `json:"tokenUsage"`
 		ItemID    string          `json:"itemId"`
 		Delta     string          `json:"delta"`
 		Item      appServerItem   `json:"item"`
@@ -370,6 +378,9 @@ func (c *appServerCall) notify(msg rpcMessage) {
 		return
 	}
 	switch msg.Method {
+	case "thread/tokenUsage/updated":
+		u := event.Usage.Total
+		reportUsage(c.onUsage, u.Input, u.Output, u.Cached, u.Total)
 	case "turn/started":
 		if c.turnID == "" {
 			c.turnID = event.Turn.ID

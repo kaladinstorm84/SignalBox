@@ -3,6 +3,8 @@ package engine
 import (
 	"time"
 
+	"github.com/kaladinstorm84/SignalBox/internal/config"
+	"github.com/kaladinstorm84/SignalBox/internal/notification"
 	"github.com/kaladinstorm84/SignalBox/internal/pipeline"
 	"github.com/kaladinstorm84/SignalBox/internal/runtime"
 )
@@ -123,9 +125,10 @@ type NodeRun struct {
 	MemoryVersion string `json:"memory_version,omitempty"`
 	// DecisionSource and Decision distinguish automated gate verdicts from
 	// human approvals in persisted history and the UI.
-	DecisionSource string `json:"decision_source,omitempty"`
-	Decision       string `json:"decision,omitempty"`
-	GateReworks    int    `json:"gate_reworks,omitempty"`
+	DecisionSource string        `json:"decision_source,omitempty"`
+	Decision       string        `json:"decision,omitempty"`
+	BudgetChange   *BudgetChange `json:"budget_change,omitempty"`
+	GateReworks    int           `json:"gate_reworks,omitempty"`
 	// GateRevisions counts automatic AI-driven revisions when auto_revise
 	// is enabled. Distinct from GateReworks (human review iterations).
 	GateRevisions int `json:"gate_revisions,omitempty"`
@@ -172,6 +175,7 @@ type NodeRun struct {
 	// WaitMS accumulates resolved human waits, including repeated manual retries.
 	WaitMS      *float64 `json:"wait_ms,omitempty"`
 	waitStarted time.Time
+	retrying    bool
 	StartedAt   *time.Time `json:"started_at,omitempty"`
 	FinishedAt  *time.Time `json:"finished_at,omitempty"`
 }
@@ -179,15 +183,22 @@ type NodeRun struct {
 // CallAttempt records the settings actually used for an AI call, including
 // initial calls, automatic/manual retries, repairs and session turns.
 type CallAttempt struct {
-	Agent           string     `json:"agent"`
-	Retry           int        `json:"retry"`
-	Runtime         string     `json:"runtime"`
-	Model           string     `json:"model,omitempty"`
-	ReasoningEffort string     `json:"reasoning_effort,omitempty"`
-	Speed           string     `json:"speed,omitempty"`
-	Error           string     `json:"error,omitempty"`
-	StartedAt       time.Time  `json:"started_at"`
-	FinishedAt      *time.Time `json:"finished_at,omitempty"`
+	Usage            *runtime.TokenUsage `json:"usage,omitempty"`
+	Pricing          *PriceSnapshot      `json:"pricing,omitempty"`
+	EstimatedCostUSD *float64            `json:"estimated_cost_usd"`
+	DurationMS       float64             `json:"duration_ms"`
+	IsRetry          bool                `json:"is_retry,omitempty"`
+	Revision         bool                `json:"revision,omitempty"`
+	Local            bool                `json:"local,omitempty"`
+	Agent            string              `json:"agent"`
+	Retry            int                 `json:"retry"`
+	Runtime          string              `json:"runtime"`
+	Model            string              `json:"model,omitempty"`
+	ReasoningEffort  string              `json:"reasoning_effort,omitempty"`
+	Speed            string              `json:"speed,omitempty"`
+	Error            string              `json:"error,omitempty"`
+	StartedAt        time.Time           `json:"started_at"`
+	FinishedAt       *time.Time          `json:"finished_at,omitempty"`
 }
 
 // ContextSelection is the persisted result of applying a context strategy.
@@ -278,9 +289,14 @@ type FinalOutput struct {
 
 // Execution is a single run of a pipeline.
 type Execution struct {
-	ID       string `json:"id"`
-	Pipeline string `json:"pipeline"`
-	Input    string `json:"input"`
+	NotificationRules []config.Notification   `json:"notification_rules,omitempty"`
+	Deliveries        []notification.Delivery `json:"deliveries,omitempty"`
+	events            []notification.Event
+	Usage             *ExecutionUsage `json:"usage,omitempty"`
+	Budget            *BudgetState    `json:"budget,omitempty"`
+	ID                string          `json:"id"`
+	Pipeline          string          `json:"pipeline"`
+	Input             string          `json:"input"`
 	// Params are the resolved pipeline parameters, reused by reruns and
 	// restarts. They are stored in plain text, so they must not hold secrets.
 	Params map[string]string `json:"params,omitempty"`
@@ -307,6 +323,17 @@ type Execution struct {
 	// Surfaced lists runs waiting for a person in live child executions. It
 	// is filled in for API responses only and never persisted.
 	Surfaced []SurfacedRun `json:"surfaced,omitempty"`
+}
+
+func (e *Execution) notify(event string, run *NodeRun) {
+	if len(e.NotificationRules) == 0 {
+		return
+	}
+	item := notification.Event{Event: event, Execution: e.ID, Pipeline: e.Pipeline, CreatedAt: time.Now().UTC()}
+	if run != nil {
+		item.RunID, item.NodeID, item.Retry = run.ID, run.NodeID, run.Retries
+	}
+	e.events = append(e.events, item)
 }
 
 // ParentLink identifies the pipeline node run that started a child

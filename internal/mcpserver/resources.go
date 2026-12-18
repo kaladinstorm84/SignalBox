@@ -242,14 +242,15 @@ func (s *Server) resourceData(ctx context.Context, host string, parts []string, 
 }
 
 type pendingApproval struct {
-	ExecutionID string        `json:"execution_id"`
-	Pipeline    string        `json:"pipeline"`
-	RunID       string        `json:"run_id"`
-	NodeID      string        `json:"node_id"`
-	Status      engine.Status `json:"status"`
-	Input       string        `json:"input"`
-	ResourceURI string        `json:"resource_uri"`
-	ParentRunID string        `json:"parent_run_id,omitempty"`
+	BudgetChange *engine.BudgetChange `json:"budget_change,omitempty"`
+	ExecutionID  string               `json:"execution_id"`
+	Pipeline     string               `json:"pipeline"`
+	RunID        string               `json:"run_id"`
+	NodeID       string               `json:"node_id"`
+	Status       engine.Status        `json:"status"`
+	Input        string               `json:"input"`
+	ResourceURI  string               `json:"resource_uri"`
+	ParentRunID  string               `json:"parent_run_id,omitempty"`
 }
 
 func approvalData(execution *engine.Execution, query url.Values) ([]byte, string, error) {
@@ -265,7 +266,8 @@ func approvalData(execution *engine.Execution, query url.Values) ([]byte, string
 		}
 		seen[key] = true
 		approvals = append(approvals, pendingApproval{
-			ExecutionID: id, Pipeline: pipeline, RunID: run.ID, NodeID: run.NodeID,
+			BudgetChange: run.BudgetChange,
+			ExecutionID:  id, Pipeline: pipeline, RunID: run.ID, NodeID: run.NodeID,
 			Status: run.Status, Input: run.Input, ResourceURI: executionURI(id), ParentRunID: parentRun,
 		})
 	}

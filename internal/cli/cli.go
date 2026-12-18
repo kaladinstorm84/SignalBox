@@ -32,6 +32,7 @@ const usage = `SignalBox - YAML based AI agent workflow system with human approv
 Usage:
 	signalbox init [dir] [--force]     Create a project config, pipeline and AGENTS.md
   signalbox validate                 Validate the config and all pipelines
+  signalbox test [pipeline]          Run offline YAML cases from tests/
   signalbox serve [--addr host:port] Serve the tracking & launch web UI
   signalbox mcp [--url http://host:port] [--allow-review]  Serve MCP over stdio
   signalbox run <pipeline> [--input text] [--param k=v]...  Run a pipeline in the terminal
@@ -56,6 +57,8 @@ func Main(args []string) int {
 		err = cmdInit(args[1:])
 	case "validate":
 		err = cmdValidate(args[1:])
+	case "test":
+		err = cmdTest(args[1:], os.Stdout)
 	case "serve":
 		err = cmdServe(args[1:])
 	case "_worker":
@@ -267,6 +270,8 @@ func cmdServe(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
+	stopNotifications := eng.Store().Notifications.Start(cfg, false)
+	defer stopNotifications()
 	go recoverWorkers(ctx, eng.Store())
 	return srv.ListenAndServe(ctx, listen)
 }
@@ -279,7 +284,7 @@ func cmdServe(args []string) error {
 func cmdRun(args []string) error {
 	fs := flag.NewFlagSet("run", flag.ExitOnError)
 	input := fs.String("input", "", "input handed to the entry agent (reads stdin if omitted)")
-	autoApprove := fs.Bool("yes", false, "automatically approve approval gates; memory updates still require a human")
+	autoApprove := fs.Bool("yes", false, "automatically approve ordinary gates, never budget increases or memory updates")
 	params := paramFlag{}
 	fs.Var(params, "param", "pipeline parameter as name=value (repeatable)")
 	var filePaths fileFlag
@@ -353,6 +358,8 @@ func cmdRun(args []string) error {
 	if err != nil {
 		return err
 	}
+	stopNotifications := eng.Store().Notifications.Start(cfg, true)
+	defer stopNotifications()
 	fmt.Printf("execution %s started (pipeline %q)\n", execID, pipelineName)
 	if started, err := eng.Get(execID); err == nil {
 		for _, f := range started.Files {
@@ -401,13 +408,18 @@ func cmdRun(args []string) error {
 			prompt := "approve"
 			if run.Type == pipeline.TypeSaveToMemory {
 				prompt = "save to memory"
+			} else if run.Type == engine.BudgetApproval {
+				prompt = "increase budget"
 			}
 
 			fmt.Printf("\n=== %s required: %s ===\n", prompt, run.NodeID)
 			fmt.Printf("--- payload ---\n%s\n---------------\n", run.Input)
 			approved := true
 			comment := ""
-			if *autoApprove && run.Type == pipeline.TypeSaveToMemory {
+			if *autoApprove && run.Type == engine.BudgetApproval {
+				approved = false
+				fmt.Println("budget extensions require explicit approval; stopping (--yes)")
+			} else if *autoApprove && run.Type == pipeline.TypeSaveToMemory {
 				approved = false
 				fmt.Println("memory updates require explicit human approval; skipping save (--yes)")
 			} else if *autoApprove {
@@ -509,6 +521,7 @@ func printResult(eng *engine.Engine, execID string) error {
 		return err
 	}
 	fmt.Printf("\nexecution %s finished: %s\n", exec.ID, exec.Status)
+	printUsage(os.Stdout, exec)
 	if exec.Error != "" {
 		fmt.Printf("error: %s\n", exec.Error)
 	}

@@ -39,6 +39,8 @@ type DurationMetrics struct {
 }
 
 type OutcomeMetrics struct {
+	Usage            UsageTotals     `json:"usage"`
+	CostPerSuccess   *float64        `json:"estimated_usd_per_success"`
 	Total            int             `json:"total"`
 	Terminal         int             `json:"terminal"`
 	Statuses         map[Status]int  `json:"statuses"`
@@ -82,6 +84,7 @@ type ActiveDuration struct {
 }
 
 type DashboardAnalytics struct {
+	Usage         UsageReport       `json:"usage"`
 	Range         string            `json:"range"`
 	Pipeline      string            `json:"pipeline"`
 	Since         *time.Time        `json:"since"`
@@ -107,6 +110,7 @@ type metricRun struct {
 }
 
 type metricExecution struct {
+	Usage                *ExecutionUsage
 	ID, Pipeline, Parent string
 	Status               Status
 	CreatedAt            time.Time
@@ -120,6 +124,7 @@ func (s *Store) dashboardExecutions(since time.Time, pipeline string) ([]metricE
 	query := `SELECT id, pipeline, status, created_at,
 		COALESCE(json_extract(payload, '$.parent.execution'), ''),
 		json_extract(payload, '$.finished_at'),
+		json_extract(payload, '$.usage'),
 		(SELECT json_group_array(json_object(
 			'node_id', json_extract(r.value, '$.node_id'),
 			'type', json_extract(r.value, '$.type'),
@@ -129,6 +134,7 @@ func (s *Store) dashboardExecutions(since time.Time, pipeline string) ([]metricE
 			'started_at', json_extract(r.value, '$.started_at'),
 			'finished_at', json_extract(r.value, '$.finished_at'),
 			'calls', (SELECT json_group_array(json_object(
+				'local', json(CASE WHEN json_extract(a.value, '$.local') THEN 'true' ELSE 'false' END),
 				'started_at', json_extract(a.value, '$.started_at'),
 				'finished_at', json_extract(a.value, '$.finished_at'),
 				'error', CASE WHEN COALESCE(json_extract(a.value, '$.error'), '') != '' THEN 'failed' ELSE '' END
@@ -153,12 +159,17 @@ func (s *Store) dashboardExecutions(since time.Time, pipeline string) ([]metricE
 	for rows.Next() {
 		var e metricExecution
 		var created int64
-		var finished *string
+		var finished, usage *string
 		var runs string
-		if err := rows.Scan(&e.ID, &e.Pipeline, &e.Status, &created, &e.Parent, &finished, &runs); err != nil {
+		if err := rows.Scan(&e.ID, &e.Pipeline, &e.Status, &created, &e.Parent, &finished, &usage, &runs); err != nil {
 			return nil, fmt.Errorf("reading dashboard analytics: %w", err)
 		}
 		e.CreatedAt = time.Unix(0, created).UTC()
+		if usage != nil {
+			if err := json.Unmarshal([]byte(*usage), &e.Usage); err != nil {
+				return nil, fmt.Errorf("reading dashboard usage for %q: %w", e.ID, err)
+			}
+		}
 		if finished != nil {
 			t, err := time.Parse(time.RFC3339Nano, *finished)
 			if err != nil {
@@ -178,7 +189,7 @@ func (s *Store) dashboardExecutions(since time.Time, pipeline string) ([]metricE
 }
 
 func executionMetrics(e *Execution) metricExecution {
-	m := metricExecution{ID: e.ID, Pipeline: e.Pipeline, Status: e.Status, CreatedAt: e.CreatedAt, FinishedAt: e.FinishedAt}
+	m := metricExecution{ID: e.ID, Pipeline: e.Pipeline, Status: e.Status, CreatedAt: e.CreatedAt, FinishedAt: e.FinishedAt, Usage: e.Usage}
 	if e.Parent != nil {
 		m.Parent = e.Parent.Execution
 	}
@@ -214,7 +225,7 @@ func (w *workTimes) add(r metricRun) {
 		w.hasWait = true
 	}
 	for _, call := range r.Calls {
-		if !call.StartedAt.IsZero() && call.FinishedAt != nil && !call.FinishedAt.Before(call.StartedAt) {
+		if !call.Local && !call.StartedAt.IsZero() && call.FinishedAt != nil && !call.FinishedAt.Before(call.StartedAt) {
 			w.agent += float64(call.FinishedAt.Sub(call.StartedAt)) / float64(time.Millisecond)
 			w.hasAgent = true
 		}
@@ -236,6 +247,9 @@ func (a *outcomeAccumulator) add(e metricExecution) {
 		a.Statuses = make(map[Status]int)
 	}
 	a.Total++
+	if e.Usage != nil {
+		a.Usage.add(e.Usage.UsageTotals)
+	}
 	a.Statuses[e.Status]++
 	if e.Status.Terminal() {
 		a.Terminal++
@@ -248,8 +262,14 @@ func (a *outcomeAccumulator) add(e metricExecution) {
 		}
 		retried = retried || r.Retries > 0
 		times.add(r)
-		a.CallAttempts += len(r.Calls)
 		for _, call := range r.Calls {
+			if call.Local {
+				continue
+			}
+			a.CallAttempts++
+			if e.Usage == nil {
+				a.Usage.Calls++ // Older history has no token or cost coverage.
+			}
 			if call.Error != "" {
 				a.FailedCalls++
 			}
@@ -305,6 +325,10 @@ func (a *outcomeAccumulator) finish(hours float64) OutcomeMetrics {
 	a.Duration = durations(a.durations)
 	a.WaitDuration = durations(a.waits)
 	a.AgentDuration = durations(a.agents)
+	if completed := a.Statuses[StatusCompleted]; completed > 0 && a.Usage.EstimatedCostUSD != nil && a.Usage.PricedCalls == a.Usage.Calls-a.Usage.LocalCalls {
+		cost := *a.Usage.EstimatedCostUSD / float64(completed)
+		a.CostPerSuccess = &cost
+	}
 	if hours > 0 {
 		rate := float64(a.Statuses[StatusCompleted]) / hours
 		a.CompletedPerHour = &rate
@@ -372,6 +396,7 @@ func (eng *Engine) dashboardAnalytics(o DashboardOptions, now time.Time) (Dashbo
 	}
 	sort.Strings(result.PipelineNames)
 	var roots, children outcomeAccumulator
+	usage := newUsageAccumulator()
 	pipelines := make(map[string]*outcomeAccumulator)
 	failures := make(map[string]time.Time)
 	days := make(map[string]*outcomeAccumulator)
@@ -395,6 +420,9 @@ func (eng *Engine) dashboardAnalytics(o DashboardOptions, now time.Time) (Dashbo
 			children.add(e)
 		} else {
 			roots.add(e)
+			if e.Usage != nil {
+				usage.add(e.Usage)
+			}
 			if pipelines[e.Pipeline] == nil {
 				pipelines[e.Pipeline] = &outcomeAccumulator{}
 			}
@@ -434,6 +462,7 @@ func (eng *Engine) dashboardAnalytics(o DashboardOptions, now time.Time) (Dashbo
 		hours = 0
 	}
 	result.Roots, result.Children = roots.finish(hours), children.finish(hours)
+	result.Usage = usage.report()
 	for name, a := range pipelines {
 		p := PipelineMetrics{Pipeline: name, OutcomeMetrics: a.finish(hours)}
 		if at, ok := failures[name]; ok {

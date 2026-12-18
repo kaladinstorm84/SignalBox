@@ -8,6 +8,11 @@ import (
 )
 
 type codexEvent struct {
+	Usage struct {
+		Input  *int64 `json:"input_tokens"`
+		Output *int64 `json:"output_tokens"`
+		Cached *int64 `json:"cached_input_tokens"`
+	} `json:"usage"`
 	Type    string `json:"type"`
 	Message string `json:"message"`
 	Error   struct {
@@ -27,6 +32,7 @@ type codexEvent struct {
 // Codex JSONL contains both activity events and the final handoff payload.
 // Only explicitly selected fields are logged; reasoning items are ignored.
 type codexOutputWriter struct {
+	onUsage  func(TokenUsage)
 	pending  []byte
 	onOutput func(string)
 	messages map[string]string
@@ -82,6 +88,7 @@ func (w *codexOutputWriter) consume(line []byte) error {
 	case "turn.started":
 		w.onOutput("[Codex working]\n")
 	case "turn.completed":
+		reportUsage(w.onUsage, event.Usage.Input, event.Usage.Output, event.Usage.Cached, nil)
 		w.onOutput("[Codex turn completed]\n")
 	case "turn.failed":
 		return fmt.Errorf("Codex turn failed: %s", event.Error.Message)

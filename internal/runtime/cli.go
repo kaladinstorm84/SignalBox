@@ -194,7 +194,7 @@ func (c *cliRuntime) invoke(ctx context.Context, req Request, onOutput func(stri
 
 	args := c.baseArgs(extra)
 	if c.appServer {
-		return c.invokeAppServer(ctx, prompt, args, env, timeout, onOutput)
+		return c.invokeAppServer(ctx, prompt, args, env, timeout, onOutput, req.OnUsage)
 	}
 	codexStream := c.kind == "codex" && onOutput != nil
 	if codexStream {
@@ -245,6 +245,7 @@ func (c *cliRuntime) invoke(ctx context.Context, req Request, onOutput func(stri
 	cmd.Stdout = &stdout
 	if codexStream {
 		events = newCodexOutputWriter(onOutput)
+		events.onUsage = req.OnUsage
 		cmd.Stdout = events
 	} else if onOutput != nil {
 		cmd.Stdout = io.MultiWriter(&stdout, outputWriter{write: onOutput})

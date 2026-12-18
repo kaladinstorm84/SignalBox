@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/kaladinstorm84/SignalBox/internal/notification"
 	_ "modernc.org/sqlite"
 )
 
@@ -18,11 +20,12 @@ const defaultExecutionRetention = 1000
 
 // Store persists execution records in a SQLite database under the state dir.
 type Store struct {
-	db        *sql.DB
-	stateDir  string
-	retention int
-	owner     string
-	ownerLock *os.File
+	Notifications *notification.Queue
+	db            *sql.DB
+	stateDir      string
+	retention     int
+	owner         string
+	ownerLock     *os.File
 }
 
 // NewStore opens the execution database and imports any legacy JSON records.
@@ -49,6 +52,11 @@ func NewStore(stateDir string, retentionLimit ...int) (*Store, error) {
 	db.SetMaxOpenConns(1)
 	store := &Store{db: db, stateDir: stateDir, retention: retention}
 	if err := store.initialize(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	store.Notifications, err = notification.Open(db)
+	if err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -195,6 +203,7 @@ func (s *Store) Save(e *Execution) error {
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("saving execution: %w", err)
 	}
+	e.events = nil
 	s.removeUploads(pruned)
 	return nil
 }
@@ -229,6 +238,17 @@ func saveExecution(tx *sql.Tx, e *Execution, payload []byte, summary Summary) er
 		summary.Input, summary.Waiting, summary.ManualEdits, summary.Retrying, payload)
 	if err != nil {
 		return fmt.Errorf("writing execution %q: %w", e.ID, err)
+	}
+	if len(e.NotificationRules) != 0 {
+		switch e.Status {
+		case StatusCompleted, StatusFailed, StatusInterrupted:
+			e.notify("execution_"+string(e.Status), nil)
+		}
+		for _, event := range e.events {
+			if err := notification.Enqueue(tx, e.NotificationRules, event); err != nil {
+				log.Printf("execution %s: queueing %s notification: %v", e.ID, event.Event, err)
+			}
+		}
 	}
 	return nil
 }
@@ -460,6 +480,12 @@ func interruptExecution(e *Execution) bool {
 	changed := false
 	if !e.Status.Terminal() {
 		e.Status = StatusInterrupted
+		if e.Budget != nil {
+			e.Budget.PendingRunID = ""
+			e.Budget.RunningSince = nil
+			e.Budget.ReservedTokens = 0
+			e.Budget.ReservedUSD = 0
+		}
 		e.Error = "execution owner stopped or lost its lease while the execution was in flight"
 		changed = true
 	}

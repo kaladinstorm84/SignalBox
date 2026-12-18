@@ -115,6 +115,9 @@ func TestSessionReachesConsensusAndRoutesSummary(t *testing.T) {
 	if len(s.Turns) != 7 || !s.Turns[6].Summary || s.Turns[6].Participant != "carol" {
 		t.Fatalf("turns = %+v, want 6 discussion turns and a carol summary", s.Turns)
 	}
+	if u := exec.Usage; u == nil || u.Calls != 9 || len(run.CallAttempts) != 7 {
+		t.Fatalf("expected intake, six turns, summary and downstream call: %+v", u)
+	}
 	if s.Turns[1].Agreed || !s.Turns[4].Agreed {
 		t.Fatalf("bob votes: round1=%v round2=%v", s.Turns[1].Agreed, s.Turns[4].Agreed)
 	}

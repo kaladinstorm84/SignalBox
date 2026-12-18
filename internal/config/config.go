@@ -34,6 +34,9 @@ type RuntimeConfig struct {
 	// --- openai ---
 	BaseURL   string `yaml:"base_url,omitempty"`
 	APIKeyEnv string `yaml:"api_key_env,omitempty"`
+	// Provider-enforced upper bound on input plus output, not a token estimate.
+	MaxTokensPerCall int64 `yaml:"max_tokens_per_call,omitempty"`
+	StreamUsage      *bool `yaml:"stream_usage,omitempty"`
 
 	// --- cli / codex / claude / copilot ---
 	Command string   `yaml:"command,omitempty"`
@@ -100,13 +103,18 @@ type Config struct {
 	PipelinesDir string `yaml:"pipelines_dir,omitempty"`
 	// SchemasDir holds JSON Schema files for structured output (default
 	// schemas). It must stay inside the project root.
-	SchemasDir         string                   `yaml:"schemas_dir,omitempty"`
-	StateDir           string                   `yaml:"state_dir,omitempty"`
-	ExecutionRetention *int                     `yaml:"execution_retention,omitempty"`
-	MaxConcurrentCalls int                      `yaml:"max_concurrent_calls,omitempty"`
-	Runtimes           map[string]RuntimeConfig `yaml:"runtimes"`
-	Server             ServerConfig             `yaml:"server,omitempty"`
-	Watchers           []WatcherConfig          `yaml:"watchers,omitempty"`
+	SchemasDir               string                   `yaml:"schemas_dir,omitempty"`
+	StateDir                 string                   `yaml:"state_dir,omitempty"`
+	ExecutionRetention       *int                     `yaml:"execution_retention,omitempty"`
+	MaxConcurrentCalls       int                      `yaml:"max_concurrent_calls,omitempty"`
+	Budget                   Budget                   `yaml:"budget,omitempty"`
+	Pricing                  map[string]ModelPrice    `yaml:"pricing,omitempty"`
+	Notifications            []Notification           `yaml:"notifications,omitempty"`
+	NotificationDestinations map[string]Destination   `yaml:"notification_destinations,omitempty"`
+	NotificationBaseURL      string                   `yaml:"notification_base_url,omitempty"`
+	Runtimes                 map[string]RuntimeConfig `yaml:"runtimes"`
+	Server                   ServerConfig             `yaml:"server,omitempty"`
+	Watchers                 []WatcherConfig          `yaml:"watchers,omitempty"`
 	// AllowExternalImports permits pipeline imports outside the project root.
 	AllowExternalImports bool      `yaml:"allow_external_imports,omitempty"`
 	MCP                  MCPConfig `yaml:"mcp,omitempty"`
@@ -258,6 +266,9 @@ func (c *Config) applyDefaults() {
 }
 
 func (c *Config) validate() error {
+	if err := c.validateOperations(); err != nil {
+		return err
+	}
 	if c.MaxConcurrentCalls < 1 {
 		return fmt.Errorf("max_concurrent_calls must be at least 1")
 	}
@@ -282,6 +293,9 @@ func (c *Config) validate() error {
 		}
 	}
 	for name, r := range c.Runtimes {
+		if r.MaxTokensPerCall < 0 || r.MaxTokensPerCall > 1_000_000_000 || (r.Type != "openai" && (r.MaxTokensPerCall != 0 || r.StreamUsage != nil)) {
+			return fmt.Errorf("runtime %q: max_tokens_per_call (1-1000000000) and stream_usage require an openai runtime", name)
+		}
 		switch r.Type {
 		case "openai", "codex", "claude", "copilot", "cli", "mock":
 		case "":

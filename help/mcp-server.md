@@ -101,6 +101,11 @@ discovery/reads for this resource-first interface.
 
 ### Watching approvals
 
+Budget extensions appear in the same approval list with a `budget_change`
+field. Inspect the previous and proposed limits and obtain the user's explicit
+permission before using `resolve_approval` to increase a budget. Rejecting a
+budget request stops the execution tree.
+
 Clients can subscribe to `signalbox://executions/{id}/approvals` without
 `--allow-review`. Subscribe first, then read the current resource so the
 client has an initial view even if nothing changes. For example, on MCP

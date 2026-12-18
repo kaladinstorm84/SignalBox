@@ -77,6 +77,8 @@ func (eng *Engine) runChild(le *liveExec, run *NodeRun, node *pipeline.Node) (st
 		return "", fmt.Errorf("starting pipeline %q: %w", node.Pipeline, err)
 	}
 	run.ChildExecutions = append(run.ChildExecutions, child.exec.ID)
+	child.retriedChild = le.retriedChild || run.Retries > 0
+	child.revisedChild = le.revisedChild || le.reworks[run.ID] != nil
 	if le.children == nil {
 		le.children = map[string]*liveExec{}
 	}

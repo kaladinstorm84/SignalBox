@@ -62,6 +62,26 @@ type chatRequest struct {
 	ReasoningEffort string          `json:"reasoning_effort,omitempty"`
 	ServiceTier     string          `json:"service_tier,omitempty"`
 	Stream          bool            `json:"stream,omitempty"`
+	StreamOptions   *streamOptions  `json:"stream_options,omitempty"`
+}
+
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
+}
+
+type chatUsage struct {
+	Prompt     *int64 `json:"prompt_tokens"`
+	Completion *int64 `json:"completion_tokens"`
+	Total      *int64 `json:"total_tokens"`
+	Details    struct {
+		Cached *int64 `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+}
+
+func (u *chatUsage) report(fn func(TokenUsage)) {
+	if u != nil {
+		reportUsage(fn, u.Prompt, u.Completion, u.Details.Cached, u.Total)
+	}
 }
 
 type responseFormat struct {
@@ -81,6 +101,7 @@ type chatMessage struct {
 }
 
 type chatResponse struct {
+	Usage   *chatUsage `json:"usage"`
 	Choices []struct {
 		Message chatMessage `json:"message"`
 	} `json:"choices"`
@@ -129,7 +150,11 @@ func (o *openAI) invoke(ctx context.Context, req Request, onOutput func(string),
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	body, err := json.Marshal(chatRequest{Model: model, Messages: messages, ResponseFormat: responseFormatFor(req), ReasoningEffort: options.ReasoningEffort, ServiceTier: tier, Stream: stream})
+	request := chatRequest{Model: model, Messages: messages, ResponseFormat: responseFormatFor(req), ReasoningEffort: options.ReasoningEffort, ServiceTier: tier, Stream: stream}
+	if stream && req.OnUsage != nil && (options.StreamUsage == nil || *options.StreamUsage) {
+		request.StreamOptions = &streamOptions{IncludeUsage: true}
+	}
+	body, err := json.Marshal(request)
 	if err != nil {
 		return "", err
 	}
@@ -158,9 +183,9 @@ func (o *openAI) invoke(ctx context.Context, req Request, onOutput func(string),
 			if readErr != nil {
 				return "", readErr
 			}
-			return parseChatResponse(respBody, onOutput, resp.StatusCode)
+			return parseChatResponse(respBody, onOutput, resp.StatusCode, req.OnUsage)
 		}
-		return readChatStream(resp.Body, onOutput)
+		return readChatStream(resp.Body, onOutput, req.OnUsage)
 	}
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 10<<20))
 	if err != nil {
@@ -170,14 +195,15 @@ func (o *openAI) invoke(ctx context.Context, req Request, onOutput func(string),
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("API returned HTTP %d: %s", resp.StatusCode, truncate(string(respBody), 500))
 	}
-	return parseChatResponse(respBody, nil, resp.StatusCode)
+	return parseChatResponse(respBody, nil, resp.StatusCode, req.OnUsage)
 }
 
-func parseChatResponse(body []byte, onOutput func(string), statusCode int) (string, error) {
+func parseChatResponse(body []byte, onOutput func(string), statusCode int, onUsage func(TokenUsage)) (string, error) {
 	var parsed chatResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		return "", fmt.Errorf("unexpected response (HTTP %d): %s", statusCode, truncate(string(body), 500))
 	}
+	parsed.Usage.report(onUsage)
 	if parsed.Error != nil {
 		return "", fmt.Errorf("API error (HTTP %d): %s", statusCode, parsed.Error.Message)
 	}
@@ -195,6 +221,7 @@ func parseChatResponse(body []byte, onOutput func(string), statusCode int) (stri
 }
 
 type chatStreamResponse struct {
+	Usage   *chatUsage `json:"usage"`
 	Choices []struct {
 		Delta struct {
 			Content string `json:"content"`
@@ -205,7 +232,7 @@ type chatStreamResponse struct {
 	} `json:"error"`
 }
 
-func readChatStream(body io.Reader, onOutput func(string)) (string, error) {
+func readChatStream(body io.Reader, onOutput func(string), onUsage func(TokenUsage)) (string, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 10<<20)
 	var output strings.Builder
@@ -223,6 +250,7 @@ func readChatStream(body io.Reader, onOutput func(string)) (string, error) {
 		if err := json.Unmarshal([]byte(payload), &event); err != nil {
 			return false, fmt.Errorf("invalid streamed API response: %w", err)
 		}
+		event.Usage.report(onUsage)
 		if event.Error != nil {
 			return false, fmt.Errorf("API stream error: %s", event.Error.Message)
 		}
