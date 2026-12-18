@@ -37,19 +37,21 @@ runtimes:
 
   claude:
     type: claude                    # runs: claude -p "<prompt>"
+    model: claude-sonnet-4-6        # pipeline model overrides take precedence
     # command: claude
     # args: ["-p"]
     # timeout_seconds: 600
 
   codex:
      type: codex                   # runs: codex exec "<prompt>"
-     # model: gpt-5.4              # pipeline model overrides take precedence
+     model: gpt-6.2-sol                # pipeline model overrides take precedence
      # reasoning_effort: high      # depends on the selected model
      # speed: fast                 # fast uses priority service and may cost more
      timeout_seconds: 1000
 
   copilot:
     type: copilot                   # runs: copilot -p "<prompt>"
+    model: gpt-6.2-sol              # pipeline model overrides take precedence
 
   # custom:
   #   type: cli
@@ -122,3 +124,24 @@ mcp:
     #   env_from:
     #     GITHUB_PERSONAL_ACCESS_TOKEN: GITHUB_TOKEN   # server var: SignalBox var
     #   tools: [search_issues, get_issue]
+
+# Illustrative estimated rates per 1M tokens (USD) by exact model name.
+# Update these to match your provider billing; unpriced models show Unknown.
+pricing:
+  gpt-6.2-sol:
+    input_per_million: 2.00
+    output_per_million: 10.00
+    cached_input_per_million: 0.20
+  gpt-5.4:
+    input_per_million: 2.50
+    output_per_million: 15.00
+    cached_input_per_million: 0.25
+  gpt-4o:
+    input_per_million: 2.50
+    output_per_million: 10.00
+    cached_input_per_million: 1.25
+  claude-sonnet-4-6:
+    input_per_million: 3.00
+    output_per_million: 15.00
+    cached_input_per_million: 0.30
+

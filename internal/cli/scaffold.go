@@ -23,6 +23,18 @@ max_concurrent_calls: 4
 # notifications:
 #   - {event: waiting_approval, channel: desktop}
 
+# Optional estimated model rates per 1M tokens (USD) by exact model name.
+# Illustrative only; unpriced models show Unknown.
+# pricing:
+#   gpt-5.4:
+#     input_per_million: 2.50
+#     output_per_million: 15.00
+#     cached_input_per_million: 0.25
+#   gpt-4o:
+#     input_per_million: 2.50
+#     output_per_million: 10.00
+#     cached_input_per_million: 1.25
+
 server:
   host: 127.0.0.1
   port: 8484
